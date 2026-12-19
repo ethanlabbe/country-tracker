@@ -28,8 +28,8 @@ with sync_playwright() as p:
     def page(at="", scheme="dark", state=None, **k):
         c = b.new_context(**{"viewport": {"width": 1440, "height": 900}, "color_scheme": scheme, "timezone_id": "America/Edmonton", "accept_downloads": True, **k}); g = c.new_page()
         if state: c.add_init_script("if(!localStorage.getItem('country-ledger.v1'))localStorage.setItem('country-ledger.v1'," + json.dumps(json.dumps(state)) + ")")
-        g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: errs.append(m.text + " " + str(m.location.get("url"))) if m.type in ("error", "warning") and "GL Driver" not in m.text else None)
-        g.goto(URL + at); g.wait_for_selector(".row, .empty"); return g
+        g.on("pageerror", lambda e: errs.append(str(e))); g.on("console", lambda m: errs.append(m.text + " " + str(m.location.get("url"))) if m.type in ("error", "warning") and "GL Driver" not in m.text and "ERR_CONNECTION_REFUSED" not in m.text else None)        # Python's little web server turns callers away when 197 pictures are asked for at once
+        g.goto(URL + at); g.wait_for_selector(".row, .empty", state="attached"); return g
     ready = lambda g: (g.wait_for_function("window.__map && __map.map.loaded() && __map.map.areTilesLoaded()", timeout=90000), g.wait_for_timeout(900))
     done = lambda g: int(g.locator("#n-done").inner_text())
     state = lambda g: g.evaluate("JSON.parse(localStorage.getItem('country-ledger.v1'))")
@@ -89,7 +89,11 @@ with sync_playwright() as p:
     # globe, gallery, theme
     g.click("#globe"); ready(g); g.screenshot(path=f"{OUT}/globe-night.png"); ok(g.evaluate("__map.map.getProjection().type") == "globe" and 0 < g.locator(".pin.behind").count() < 197, "globe, with the far side hidden")
     g.click("#theme"); ready(g); g.screenshot(path=f"{OUT}/globe-day.png"); ok(g.evaluate("__map.map.getFeatureState({source:'land',id:'fr'}).done") is True, "ticks survive a theme change"); g.click("#globe"); ready(g); g.screenshot(path=f"{OUT}/world-day.png")
-    g.click("#view-wall"); g.wait_for_timeout(900); g.screenshot(path=f"{OUT}/gallery.png"); ok(g.locator(".print").count() == 197 and g.locator(".print .stamp").count() == 14, "gallery"); ok(g.evaluate("new Set([...document.querySelectorAll('.print .stamp')].map(s=>getComputedStyle(s).color)).size") == 6 and g.locator(".print[data-id=jp] .stamp").inner_text().split() == ["JPN", "VISITED", "JUL", "2019"], "stamps carry code and date, in one ink per continent"); ok(g.evaluate("[...document.querySelectorAll('[data-art]')].every(i=>!i.src.includes('night'))"), "day pictures by day"); g.locator(".print[data-id=is]").click(); ready(g); ok(g.locator("#card h2").inner_text() == "Iceland", "a print opens the map"); g.screenshot(path=f"{OUT}/card-day.png"); g.click("#card [data-x]")
+    g.click("#view-wall"); g.wait_for_timeout(900); g.screenshot(path=f"{OUT}/gallery.png"); ok(g.locator(".print").count() == 197 and g.locator(".print .stamp").count() == 14, "gallery"); ok(g.evaluate("new Set([...document.querySelectorAll('.print .stamp')].map(s=>getComputedStyle(s).color)).size") == 6 and all(w in g.locator(".print[data-id=jp] .stamp svg").text_content() for w in ("JPN", "Visited", "Jul 2019")), "stamps carry code and date, in one ink per continent"); ok(g.evaluate("[...document.querySelectorAll('[data-art]')].every(i=>!i.src.includes('night'))"), "day pictures by day")
+    names = lambda c: g.locator(".land", has=g.locator(".fold span", has_text=c)).locator(".print b").all_inner_texts()
+    ok(g.locator(".land .fold span:first-child").all_inner_texts() == ["Africa", "Asia", "Europe", "North America", "South America", "Oceania"], "the gallery is grouped by continent"); g.select_option("#wall-sort", "size"); ok(names("Africa")[0] == "Algeria" and names("Europe")[0] == "Russia" and g.input_value("#sort") == "size", "and sorts inside each of them"); g.select_option("#wall-sort", "name"); ok(names("Asia")[0] == "Afghanistan", "A to Z"); g.select_option("#wall-sort", "area")
+    g.locator(".land .fold").first.click(); ok(g.locator(".print").count() == 143 and g.locator(".row").count() == 197, "a continent folds away in the gallery, the list stays"); g.reload(); g.wait_for_selector(".row"); g.click("#view-wall"); ok(g.locator(".print").count() == 143, "and stays folded"); g.click("#wall-fold"); ok(g.locator(".print").count() == 0 and g.locator(".land").count() == 6, "close all"); g.screenshot(path=f"{OUT}/gallery-folded.png"); g.click("#wall-fold"); ok(g.locator(".print").count() == 197, "open all")
+    ready(g); g.locator(".print[data-id=is]").click(); ready(g); ok(g.locator("#card h2").inner_text() == "Iceland", "a print opens the map"); g.screenshot(path=f"{OUT}/card-day.png"); g.click("#card [data-x]")
 
     # add by name
     g.click("#open-import"); g.fill("#txt", "Japan, 2018\nUK\n- Czech Republic - visited (2016-03)\n[ ] Peru\nMorroco\nAtlantis\nS. Korea, been\nTürkiye, 2020-02-30"); g.click("[data-a=go]"); g.screenshot(path=f"{OUT}/import.png"); t = g.locator("#dlg").inner_text()
@@ -114,7 +118,7 @@ with sync_playwright() as p:
         F("ios.json", json.dumps([{"startTime": "2017-08-09T12:00:00Z", "visit": {"topCandidate": {"placeLocation": "geo:-33.8688,151.2093"}}}]).encode()), F("old.json", json.dumps({"timelineObjects": [{"placeVisit": {"location": {"latitudeE7": 385700000, "longitudeE7": -92000000}, "duration": {"startTimestamp": "2014-02-03T12:00:00Z"}}}]}).encode())]
     g.select_option("#lists", "world"); g.click("#open-import"); g.wait_for_selector("#folder:not([hidden])"); g.screenshot(path=f"{OUT}/sync.png")
     with g.expect_file_chooser() as fc: g.click("[data-a=files]")
-    fc.value.set_files([F("trips.csv", b"name,status\nChile,visited\n")]); g.wait_for_function("document.querySelector('#txt').value.includes('Chile')"); ok(g.locator("#toast").inner_text().startswith("trips.csv loaded"), "a list chosen there goes into the text box"); files.append(F("trips.csv", b"Chile"))
+    fc.value.set_files([F("trips.csv", b"name,status\nChile,visited\n")]); g.wait_for_function("document.querySelector('#txt').value.includes('Chile')"); t = g.locator("#toast").text_content(); ok(t.startswith("trips.csv loaded"), f"a list chosen there goes into the text box ({t})"); files.append(F("trips.csv", b"Chile"))
     with g.expect_file_chooser() as fc: g.click("[data-a=files]")
     fc.value.set_files(files); g.wait_for_selector("#dlg .found"); g.screenshot(path=f"{OUT}/sync-found.png")
     got = {x[0]: x[1:] for x in g.evaluate("[...document.querySelectorAll('#dlg .found div')].map(d=>[d.querySelector('label').firstChild.textContent,d.querySelector('input').checked,d.innerText.replace(/\\n/g,' ')])")}
@@ -146,5 +150,42 @@ with sync_playwright() as p:
     m.locator(".row[data-id=ma] [data-open]").click(); ready(m); ok(seen("#card") and seen("#map"), "tapping a country shows it on the map"); m.screenshot(path=f"{OUT}/m-card.png"); m.click("#card .x"); ok(seen("#ledger") and m.evaluate("document.querySelector('#ledger').scrollTop") > 0 and at > 0, "closing it goes back to the list")
     small = m.evaluate("[...document.querySelectorAll('.seg button,#menu,.filters select,.filters input,.tick')].filter(e=>{const r=e.getBoundingClientRect();return r.height&&r.height<40}).length"); ok(small == 0, "touch targets are at least 40 px tall")
     m.click("#view-wall"); m.wait_for_timeout(900); m.screenshot(path=f"{OUT}/m-wall.png"); c.close()
+
+    # every stamp, against the flag in its picture and the X on the card
+    every = {"visits": {i: "2024-09-28" for i in places}}; HIT = """async(sel)=>{const f=await fetch('data/flags.json').then(r=>r.json()),bad=[];for(const pic of document.querySelectorAll(sel)){const img=pic.querySelector('.art'),b=img.getBoundingClientRect(),u=b.width/176,[x,y,w,h]=f[img.dataset.art],cut=112-b.height/u,up=pic.classList.contains('high')?0:cut;
+      const flag=[b.x+x*u,b.y+(y-up)*u,b.x+(x+w)*u,b.y+(y+h-up)*u],o=pic.parentNode.querySelector('.x')?.getBoundingClientRect(),no=[flag,...(o?[[o.x,o.y,o.right,o.bottom]]:[])];if(flag[1]<b.y-1||flag[3]>b.bottom+1)bad.push(img.dataset.art+' flag cut off');if(o&&o.x<flag[2]&&o.right>flag[0]&&o.y<flag[3]&&o.bottom>flag[1])bad.push(img.dataset.art+' X on flag');
+      const e=pic.querySelector('.edge'),m=e.getScreenCTM(),n=e.getTotalLength();for(let i=0;i<80;i++){const p=e.getPointAtLength(n*i/80).matrixTransform(m);if(p.x<b.x||p.x>b.right||p.y<b.y||p.y>b.bottom||no.some(r=>p.x>r[0]-1&&p.x<r[2]+1&&p.y>r[1]-1&&p.y<r[3]+1)){bad.push(img.dataset.art);break}}}return bad}"""
+    for size, t in (((1440, 900), "day"), ((1000, 700), "night"), ((390, 844), "day"), ((320, 640), "night")):
+        g = page(state={**every, "theme": t}, viewport={"width": size[0], "height": size[1]}); off = []
+        for l in ("world", "territories"):
+            g.select_option("#lists", l); g.click("#view-wall"); n = g.locator(".pic").count(); off += g.evaluate(HIT, ".print .pic")
+            if l == "world" and size[0] in (1440, 390): g.wait_for_timeout(600); g.evaluate("document.querySelector('#wall').scrollTop=420"); g.wait_for_timeout(900); g.screenshot(path=f"{OUT}/stamps-{size[0]}.png")
+        ok(n > 40 and not off, f"no stamp touches a flag in the gallery at {size[0]} px {off[:6]}"); off = []
+        g.select_option("#lists", "world"); g.click("#view-map"); ready(g)
+        for i in L["world"]["ids"]: g.evaluate("i=>__map.onSelect(i)", i); off += g.evaluate(HIT, "#card .pic")
+        ok(not off, f"nor on the cards, nor the X {off[:6]}"); g.evaluate("__map.onSelect('et')"); ready(g); g.screenshot(path=f"{OUT}/stamp-card-{size[0]}.png"); g.context.close()
+
+    # photos on a phone. The system windows are stand-ins: only a real phone can show those
+    def handset(agent, setup):
+        c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, user_agent=agent); c.add_init_script(setup); m = c.new_page(); m.on("pageerror", lambda e: errs.append(str(e)))
+        m.goto(URL); m.wait_for_selector(".pin", state="attached"); m.click("#menu"); m.click("#open-import"); return m
+    named = lambda m: m.evaluate("[...document.querySelectorAll('#dlg .found label')].map(l=>l.firstChild.textContent)")
+    droid = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
+    m = handset(droid, "window.showDirectoryPicker=async()=>window.dcim; window.showOpenFilePicker=async()=>[{getFile:async()=>window.one}]")
+    m.evaluate("""async([rome,lima,none,tokyo])=>{const bin=(s)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),root=await navigator.storage.getDirectory(),d=await root.getDirectoryHandle('DCIM',{create:true}),cam=await d.getDirectoryHandle('Camera',{create:true}),th=await d.getDirectoryHandle('.thumbnails',{create:true});
+      const put=async(dir,n,s)=>{const w=await(await dir.getFileHandle(n,{create:true})).createWritable();await w.write(bin(s));await w.close()};
+      for(let i=0;i<900;i++)await put(cam,`IMG_${i}.jpg`,i===850?lima:i%3?rome:none);await put(th,'1.jpg',tokyo);window.dcim=d;window.cam=cam;window.putTokyo=()=>put(cam,'IMG_900.jpg',tokyo);window.one=new File([bin(none)],'1000012.jpg',{type:'image/jpeg'})}""",
+      [__import__("base64").b64encode(x).decode() for x in (photo(41.89, 12.49, "2018:06:02 10:00:00"), photo(-12.05, -77.04, "2021:01:31 23:30:00"), photo(None, 0, "2020:01:01 10:00:00"), photo(35.68, 139.69, "2024:04:04 10:00:00"))])
+    m.wait_for_selector("#folder [data-a=link]"); m.screenshot(path=f"{OUT}/m-add-android.png"); ok("DCIM" in m.locator("#folder").inner_text() and m.evaluate("document.querySelector('#dlg').scrollWidth<=document.querySelector('#dlg').clientWidth"), "Android is offered the whole camera folder")
+    m.click("[data-a=link]"); m.wait_for_function("/^[1-9]/.test(document.querySelector('#count')?.textContent||'')"); m.screenshot(path=f"{OUT}/m-reading.png"); m.wait_for_function("+(document.querySelector('#count')?.textContent.split(' ')[0].replace(',',''))>=420"); m.click("[data-a=x]"); m.wait_for_timeout(800)
+    cut = m.evaluate("async()=>{const{kv}=await import('./js/store.js');return[(await kv.get('seen'))?.length,(await kv.get('found'))?.length]}"); ok(400 <= cut[0] < 901 and cut[1] > 200, f"reading can be stopped, and what was read is kept {cut}")
+    m.click("#menu"); m.click("#open-import"); m.wait_for_selector("[data-a=scan]"); m.evaluate("async()=>{const{kv}=await import('./js/store.js');const h=await kv.get('folder');FileSystemHandle.prototype.requestPermission=async()=>'granted'}"); m.click("[data-a=scan]"); m.wait_for_selector("#dlg .found", timeout=60000); m.screenshot(path=f"{OUT}/m-found.png")
+    ok(sorted(named(m)) == ["Italy", "Peru"], f"checking again reads the rest, and skips thumbnails {named(m)}"); m.click("[data-a=ok]"); ok(state(m)["visits"]["it"] == "2018-06-02", "ticked off with the date")
+    m.evaluate("putTokyo()"); m.click("#menu"); m.click("#open-import"); m.wait_for_selector("[data-a=scan]"); m.click("[data-a=scan]"); m.wait_for_selector("#dlg .found"); ok(named(m) == ["Japan"], "later only the new photo is read"); m.click("#dlg .x")
+    m.click("#menu"); m.click("#open-import"); m.click("[data-a=files]"); m.wait_for_selector("#dlg .warn"); ok("Android removes the location" in m.locator("#dlg").inner_text(), "a photo without its location says what to do instead"); m.context.close()
+    m = handset("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", "delete window.showDirectoryPicker; delete window.showOpenFilePicker"); m.screenshot(path=f"{OUT}/m-add-iphone.png")
+    with m.expect_file_chooser() as fc: m.click("[data-a=photos]")
+    ok(fc.value.is_multiple() and "heic" in m.get_attribute("#file", "accept") and m.locator("#folder").count() == 0, "iPhone opens the photo picker for many photos at once")
+    fc.value.set_files([F(f"IMG_{i}.HEIC", photo(-12.05, -77.04, "2021:01:31 23:30:00", "heic")) for i in range(60)]); m.wait_for_selector("#dlg .found"); ok(named(m) == ["Peru"], "and reads 60 of them"); m.context.close()
     ok(not errs, f"no errors in the console {errs[:4]}"); b.close()
 print(f"{N - bad} of {N} passed"); sys.exit(bad > 0)

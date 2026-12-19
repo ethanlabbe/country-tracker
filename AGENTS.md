@@ -20,6 +20,10 @@ Decisions
 - A date can be a year, a month or a day. Nobody remembers the day.
 - The site opens in Day, whatever the device is set to. Night is kept once someone picks it.
 - "Add countries" is the only way in: names, files and the photo folder share one window. The file decides what happens: positions go to photo sync, names to the text box.
+- The visited stamp never covers the flag. `build_art.py` writes where each flag is to `data/flags.json`, the stamp goes on the other side, and both are measured in pixels of the picture, so it holds at every size. The test checks all 245.
+- The gallery is always grouped by continent (by region on a list of one continent) and sorts inside the groups. It shares the sort with the list, its folds are its own (`wall:` keys).
+- Phones: no website can have the whole photo library. Android Chrome (132 and up) opens the camera folder DCIM; its photo picker is avoided because Android blanks the location there, so "Choose files" uses `showOpenFilePicker`. iPhone has only the photo picker, with Options > Location, and HEIC must stay in `accept` or the photos are converted.
+- A folder scan saves its place every 400 files, so a phone that stops halfway carries on next time.
 - Photo sync starts these unticked: within 1.5 km of a neighbour, only passed at over 350 km/h, or from a file with no times. A linked folder ticks only the certain ones by itself. Google Timeline paths are ignored, only its visits count. Existing dates are never overwritten.
 - Both sites share one origin on GitHub Pages, so storage names start with `country-ledger`.
 - EU, Schengen and Commonwealth membership was checked on 2026-12-18. Cyprus is cleared for Schengen but not in: add `CY` and set the count to 30 when it joins.

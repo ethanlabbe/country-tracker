@@ -45,7 +45,10 @@
         <article id="card" class="card" hidden aria-live="polite"></article>
       </section>
 
-      <section id="wall" class="wall" aria-label="Gallery" hidden></section>
+      <section id="wall" class="wall" aria-label="Gallery" hidden>
+        <div class="wall-top"><label>Sort <select id="wall-sort"></select></label><button type="button" id="wall-fold"></button></div>
+        <div id="prints"></div>
+      </section>
 
       <section id="ledger" class="ledger" aria-label="Country list" tabindex="-1">
         <div class="tally"><p><strong id="n-done">0</strong> of <span id="n-all">0</span> visited</p><p id="n-sub" class="muted"></p></div>

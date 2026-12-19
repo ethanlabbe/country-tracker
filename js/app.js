@@ -69,14 +69,28 @@ const artSrc = (id) => `assets/art/${id}${theme() === 'night' ? '-night' : ''}.p
 const artTag = (p) => `<img class="art${p.done ? '' : ' sketch'}" data-art="${p.id}" alt="" width="176" height="112" loading="lazy" src="${artSrc(p.id)}">`;
 /** picks the ink: every continent stamps in its own colour (the --ink-... colours in style.css) */
 const ink = (continent) => ` data-ink="${slug(continent)}"`;
-/** the stamp on a visited country. Shape and tilt come from its code, so a country always has the same one. */
-let fresh = null;
+/** The stamp on a visited country: a ticket, a round one, an oval or a hexagon. Shape and tilt come from its code, so a country always has the same one. Drawn around 0,0 in pixels of the picture, at most 92 x 74. */
+const PLANE = (x, y) => `<path transform="translate(${x} ${y})" d="M3 0h2v1h1v1h1v1h1v1h3v1H8v1H7v1H6v1H5v1H3V8h1V7h1V5H2v1H1v1H0V2h1v1h1v1h3V2H4V1H3z"/>`;
+const CUT = [
+  { edge: 'M-42-21l6-6h72l6 6v42l-6 6h-72l-6-6z', art: (p, t) => `<path d="M-39-12h78" class="line"/><path d="M-39-20l4-4h70l4 4v7h-78z"/>${t(p.code, -20, -14.5, 12, 'out')}<g class="out">${PLANE(17, -23.5)}</g>${t('Visited', 0, 7, 23)}${t(p.when, 0, 20, 13)}` },
+  { edge: 'M-37 0a37 37 0 1 0 74 0a37 37 0 1 0-74 0z', art: (p, t) => `<path d="M-33 0a33 33 0 1 1 66 0" class="line"/><path id="arc-${p.id}" d="M-24.500 -4a24.500 24.500 0 0 1 49 0" fill="none"/><text font-size="11"><textPath href="#arc-${p.id}" startOffset="50%">${esc(p.continent)}</textPath></text>${PLANE(-5.5, -19)}<path d="M-37-8h74v18h-74z"/>${t('Visited', 0, 7.500, 23, 'out')}${t(p.when, 0, 21, 12)}${t(p.code, 0, 31, 11)}` },
+  { edge: 'M-45 0a45 29 0 1 0 90 0a45 29 0 1 0-90 0z', art: (p, t) => `<path d="M-41 0a41 25 0 1 0 82 0a41 25 0 1 0-82 0z" class="line dots"/>${t(p.code, -8, -12, 13)}${PLANE(3, -20.5)}<path d="M-31-9.500h62M-31 10h62" class="line"/>${t('Visited', 0, 7, 24)}${t(p.when, 0, 20, 12)}` },
+  { edge: 'M-46 0l16-28h60l16 28l-16 28h-60z', art: (p, t) => `<path d="M-41.500 0l14-24.500h55l14 24.500l-14 24.500h-55z" class="line"/>${t(p.code, -8, -12, 13)}${PLANE(3, -20.5)}<path d="M-41.500 0l5-9h73l5 9l-5 9h-73z"/>${t('Visited', 0, 6.500, 22, 'out')}${t(p.when, 0, 20, 12)}` },
+];
+let fresh = null, spots = {};
 const code3 = (p) => p.aliases.findLast((a) => /^[A-Z]{3}$/.test(a)) ?? p.id.toUpperCase();
-const stampTag = (p) => { const k = p.id.charCodeAt(0) * 7 + p.id.charCodeAt(1); return p.done ? `<span class="stamp s${k % 4}${p.id === fresh ? ' fresh' : ''}" style="--tilt:${(k % 19) - 9}deg"><i>${code3(p)}</i><b>Visited</b><i>${esc(niceDate(p.date) || '* * *')}</i></span>` : ''; };
+function stampTag(p, right) {
+  if (!p.done) return ''; const k = p.id.charCodeAt(0) * 7 + p.id.charCodeAt(1), { edge, art } = CUT[k % 4], t = (s, x, y, size, cls = '') => `<text x="${x}" y="${y}" font-size="${size}" class="${cls}">${esc(s)}</text>`;
+  return `<span class="stamp${right ? ' right' : ''}${p.id === fresh ? ' fresh' : ''}" style="--tilt:${(k % 19) - 9}deg"><span class="sr">Visited</span><svg viewBox="-48 -40 96 80" aria-hidden="true"><path class="edge" d="${edge}"/>${art({ id: p.id, continent: p.continent, code: code3(p), when: niceDate(p.date) || '* * *' }, t)}</svg></span>`;
+}
+/** the picture with its stamp, which goes on the side where the flag is not (data/flags.json knows) */
+const picTag = (p, more = '') => { const [x, y] = spots[p.id] ?? [0, 99]; return `<span class="pic${y < 56 ? ' high' : ''}${y < 56 && x > 88 ? ' corner' : ''}">${artTag(p)}${stampTag(p, x < 88)}${more}</span>`; };
 /** the two lines of machine-readable text at the foot of a passport page */
 const mrz = (p) => { const t = (s) => norm(s).toUpperCase().replace(/ /g, '<'), line = (s) => esc(s.padEnd(36, '<').slice(0, 36)); return `<p class="mrz" aria-hidden="true">${line(`P<${code3(p)}${t(p.name)}<<${t(p.capital)}`)}<br>${line(`${p.id.toUpperCase()}${String(Math.round(p.area)).padStart(8, '0')}<${p.done ? `VISITED<${p.date.replace(/-/g, '')}` : ''}`)}</p>`; };
 const facts = (p) => [p.capital, p.done && p.date && niceDate(p.date)].filter(Boolean).join(' · ') || p.region;
 const people = (p) => (p.pop >= 1e9 ? `${(p.pop / 1e9).toFixed(2)} billion` : p.pop >= 1e6 ? `${(p.pop / 1e6).toFixed(p.pop < 1e7 ? 1 : 0)} million` : num(p.pop));
+/** what a country is being sorted by, when that is a number */
+const extra = (p, sort) => ({ size: `${num(p.area)} km²`, pop: `${people(p)} people` }[sort]);
 
 // A list on several continents is grouped by continent, then region. Any other list is grouped by region.
 const worldwide = () => new Set(cur.ids.map((i) => byId.get(i).continent)).size > 1;
@@ -106,8 +120,7 @@ function renderRows() {
       }
       was = p; if (!finding && (folds.has(outer) || folds.has(inner))) continue;
     }
-    const extra = { size: `${num(p.area)} km²`, pop: `${people(p)} people` }[sort];
-    html += `<div class="row${p.id === sel ? ' on' : ''}" data-id="${p.id}"${ink(p.continent)}><button type="button" class="open" data-open>${artTag(p)}<span><b>${esc(p.name)}</b><small>${esc(extra ?? facts(p))}</small></span></button>
+    html += `<div class="row${p.id === sel ? ' on' : ''}" data-id="${p.id}"${ink(p.continent)}><button type="button" class="open" data-open>${artTag(p)}<span><b>${esc(p.name)}</b><small>${esc(extra(p, sort) ?? facts(p))}</small></span></button>
       <button type="button" class="tick" role="checkbox" aria-checked="${p.done}" aria-label="${esc(p.name)} visited">${CHECK}</button></div>`;
   }
   if (!list.length) html = all.length ? `<div class="empty"><p>No countries match.</p><button type="button" data-clear>Clear search and filters</button></div>` : `<div class="empty"><p>${cur.id === 'been' ? 'Nothing here yet. Tick a country on any list and it shows up here.' : cur.id === 'todo' ? 'You have been to every country. Nothing left to visit.' : 'This list is empty.'}</p>${cur.id === 'todo' ? '' : '<button type="button" class="hot" data-add>Add countries</button>'}</div>`;
@@ -134,14 +147,23 @@ function renderTally() {
 function renderWall() {
   if (view !== 'wall') return;
   const hero = cur.kind === 'preset' ? cur.id : cur.from ?? 'world';
-  $('wall').innerHTML = `<img class="hero" alt="Pixel art map for the list ${esc(cur.name)}" src="assets/art/hero-${hero}-${theme()}.png">` + shown().map((p) => `<button type="button" class="print" data-id="${p.id}"${ink(p.continent)}>${artTag(p)}${stampTag(p)}<b>${esc(p.name)}</b><span>${esc(facts(p))}</span></button>`).join('');
+  // always grouped, by continent or by region like the list, and sorted inside each group. Folds are the gallery's own, so closing one here leaves the list alone.
+  const sort = $('sort').value, world = worldwide(), all = rows(), folds = new Set(store.data.folds), finding = !!norm($('q').value), groups = new Map(), keyOf = (p) => `wall:${foldsOf(p, world)[0]}`;
+  for (const p of shown()) { const k = keyOf(p); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  const first = (k) => Math.min(...groups.get(k).map((p) => placeOrder.get(p.id))), keys = [...groups.keys()].sort((a, b) => first(a) - first(b)), open = (k) => finding || !folds.has(k);
+  $('wall-sort').value = sort; $('wall-fold').textContent = keys.some(open) ? 'Close all' : 'Open all'; $('wall-fold').hidden = finding || !keys.length;
+  const html = keys.map((k) => {
+    const list = groups.get(k), here = all.filter((p) => keyOf(p) === k), name = world ? list[0].continent : list[0].region;
+    return `<section class="land"${ink(list[0].continent)}><h2 class="area"><button type="button" class="fold" data-fold="${esc(k)}" aria-expanded="${open(k)}"${finding ? ' disabled' : ''}><span>${esc(name)}</span><span>${here.filter((p) => p.done).length}/${here.length}</span></button></h2>${open(k) ? `<div class="prints">${list.map((p) => `<button type="button" class="print" data-id="${p.id}"${ink(p.continent)}>${picTag(p)}<b>${esc(p.name)}</b><span>${esc(extra(p, sort) ?? facts(p))}</span></button>`).join('')}</div>` : ''}</section>`;
+  }).join('');
+  const top = $('wall').scrollTop; $('prints').innerHTML = `<img class="hero" alt="Pixel art map for the list ${esc(cur.name)}" src="assets/art/hero-${hero}-${theme()}.png">${html || '<p>No countries match.</p>'}`; $('wall').scrollTop = top;
 }
 
 function renderCard() {
   const p = sel && row(sel), el = $('card'); if (!p) { el.hidden = true; return; }
   const list = [['Capital', p.capital], ['People', `${people(p)} (${p.popYear})`], ['Area', `${num(p.area)} km²`], ['Region', p.region], ['Languages', p.languages.join(', ')], ['Money', p.money]].filter(([, v]) => v);
   el.hidden = false; el.dataset.ink = slug(p.continent);
-  el.innerHTML = `${artTag(p)}${stampTag(p)}<button type="button" class="x" data-x aria-label="Close">X</button><div class="card-in"><h2>${esc(p.name)}</h2>
+  el.innerHTML = `${picTag(p, '<button type="button" class="x" data-x aria-label="Close">X</button>')}<div class="card-in"><h2>${esc(p.name)}</h2>
     <dl class="facts">${list.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <div class="row2">${foreign() ? '' : `<button type="button" class="${p.done ? '' : 'hot'}" data-done>${p.done ? 'Mark as not visited' : 'Mark as visited'}</button>`}${p.url ? `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener">Travel guide</a>` : ''}</div>
     ${foreign() ? (p.date ? `<p>First visited ${esc(niceDate(p.date))}</p>` : '') : `${p.done ? `<label>First visited<input type="text" data-date autocomplete="off" placeholder="2019, 2019-07 or 2019-07-14" value="${esc(p.date)}"></label>` : ''}
@@ -211,7 +233,7 @@ function dialog(html, acts = {}, ready) {
   if (!d.open) d.showModal(); ready?.(d);
 }
 const closeDialog = () => { if ($('dlg').open) $('dlg').close(); };
-let toastT; function toast(msg, act, fn) { const t = $('toast'); t.textContent = msg; if (act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = act; b.onclick = () => { t.classList.remove('show'); fn?.(); }; t.append(b); } t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), act ? 12000 : 4200); }
+let toastT; function toast(msg, act, fn) { const t = $('toast'); t.textContent = msg; if (act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = act; b.onclick = () => { t.classList.remove('show'); fn?.(); }; t.append(b); } if (t.showPopover) { t.popover = 'manual'; t.hidePopover(); t.showPopover(); } /* above an open window */ t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), act ? 12000 : 4200); }
 const askFiles = (accept, multiple, then) => { const f = $('file'); f.accept = accept; f.multiple = multiple; f.value = ''; f.onchange = () => f.files.length && then([...f.files]); f.click(); };
 function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/csv' }));   // the mark tells Excel it is UTF-8, or it garbles accents
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -223,14 +245,21 @@ function dropzone(el, then) {
 // ---- adding countries: by name, from files, or from a linked photo folder ---------------------------------
 function importDialog(into = isOwn() ? 'cur' : 'none') {
   dialog(`<h2>Add countries</h2>
+    ${IOS ? `<div class="box"><h3>From your photos</h3><p>An iPhone lets a website read only the photos you pick, so pick as many as you can:</p><ol><li>Tap Choose photos, then Photo Library.</li><li>Tap Options and make sure Location is on.</li><li>Drag across the photos to select many at once. A few from each trip are enough.</li></ol><div class="acts"><button type="button" class="hot" data-a="photos">Choose photos</button></div><p>They are read on this phone and never uploaded.</p></div>` : ANDROID ? '<div class="box" id="folder" hidden></div>' : ''}
     <label class="field">Type or paste one country per line<textarea id="txt" spellcheck="false" placeholder="Canada&#10;Japan, 2019&#10;Iceland, visited, 2023-06-12&#10;Peru, to visit"></textarea></label>
     <label class="field">Lines with no status are<select id="assume"><option value="done">visited</option><option value="todo">to visit</option></select></label>
     <label class="field">Put them on<select id="into"><option value="none">no list, just tick the visited ones</option><option value="new">a new list</option>${isOwn() ? `<option value="cur">${esc(cur.name)}</option>` : ''}</select></label>
     <div class="acts"><button type="button" class="hot" data-a="go">Find these countries</button></div>
     <div class="box" id="drop"><h3>Or add files</h3><p>Drop them here. Photos (JPEG, HEIC), tracks (GPX, TCX, KML) and a Google Timeline export (JSON) are ticked off by where and when you were. A list can be CSV, TXT or JSON. Files are read in this browser and never uploaded.</p><div class="acts"><button type="button" data-a="files">Choose files</button><button type="button" data-a="sample">Get a sample CSV</button></div></div>
-    <div class="box" id="folder" hidden></div>
+    ${IOS || ANDROID ? '' : '<div class="box" id="folder" hidden></div>'}
     <details><summary>Good to know</summary><ul><li>In Excel or Google Sheets, save your list as CSV first.</li><li>Google Timeline now lives on your phone. Export it from the phone's location settings.</li><li>Photos sent through chat apps usually lose their location. Use the originals.</li><li>An airport stop counts if a photo was taken there. Untick any you do not count.</li></ul></details>`, {
-    files: () => askFiles('.jpg,.jpeg,.heic,.heif,.gpx,.tcx,.kml,.json,.csv,.txt,.tsv,.md', true, takeFiles), ...folderActs,
+    files: async () => {
+      if (ANDROID && 'showOpenFilePicker' in window) {            // the Files app hands over originals, Android's photo picker blanks the location
+        try { return takeFiles(await Promise.all((await showOpenFilePicker({ multiple: true })).map((h) => h.getFile()))); } catch (e) { if (e.name !== 'AbortError') toast('Those files could not be opened. Try linking the folder instead.'); return; }
+      }
+      askFiles('.jpg,.jpeg,.heic,.heif,.gpx,.tcx,.kml,.json,.csv,.txt,.tsv,.md', true, takeFiles);
+    },
+    photos: () => askFiles('image/jpeg,image/heic,image/heif', true, takeFiles), ...folderActs,      // naming HEIC keeps iPhone from converting, which drops the location
     sample: () => download('countries-sample.csv', 'name,status,date,note\nJapan,visited,2019-07,Kyoto and Hokkaido\nIceland,visited,2023,\nPeru,to visit,,\n'),
     go: () => {
       let got; try { got = parseList($('txt').value); } catch { return toast('That JSON could not be read. Check it, or use CSV.'); }
@@ -277,39 +306,52 @@ function reviewImport(found, assume, into, name = 'My countries') {
 
 // ---- photo sync: photos, tracks and Google Timeline in, visited countries out ---------------------------------
 const TRACK = /\.(gpx|tcx|kml)$/i, PHOTO = /\.(jpe?g|heic|heif)$/i;
+const ANDROID = /Android/.test(navigator.userAgent), IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);      // an iPad calls itself a Mac
 /** null when a photo carries no position */
 async function pointsOf(f) {
-  if (PHOTO.test(f.name)) { const p = parsePhoto(await f.slice(0, /\.hei/i.test(f.name) ? 4e6 : 262144).arrayBuffer()); return p && { points: [p], recorded: true }; }   // the position sits near the start of the file
+  if (PHOTO.test(f.name) || /^image\//.test(f.type)) {          // the position usually sits near the start of the file, in some HEIC files further on
+    const p = parsePhoto(await f.slice(0, 262144).arrayBuffer()) ?? (/\.hei/i.test(f.name) && f.size > 262144 ? parsePhoto(await f.slice(0, 4e6).arrayBuffer()) : null);
+    return p && { points: [p], recorded: true };
+  }
   return TRACK.test(f.name) ? parseTrack(await f.text()) : parseTimeline(await f.text());
 }
 let linked = null;      // the linked folder, as last read from storage
-/** the folder part of "Add countries". Browsers that cannot link a folder (phones, Firefox, Safari) do not get it. */
+/** the folder part of "Add countries": Chrome and its relatives, on computers and Android. Safari and Firefox cannot link a folder. */
 async function folderBox() {
-  if (!('showDirectoryPicker' in window)) return;
-  linked = await kv.get('folder'); const el = $('folder'), dir = linked; if (!el) return;
-  el.hidden = false; el.innerHTML = `<h3>Or link a photo folder</h3><p>${dir ? `Linked to <b>${esc(dir.name)}</b>. New photos are picked up whenever you open this page.` : 'Link it once. New photos in it are picked up whenever you open this page.'}</p><div class="acts"><button type="button" data-a="link">${dir ? 'Link a different folder' : 'Link a folder'}</button>${dir ? '<button type="button" data-a="scan">Check now</button><button type="button" data-a="unlink">Unlink</button>' : ''}</div>`;
+  const el = $('folder'); if (!el) return;
+  if (!('showDirectoryPicker' in window)) { if (ANDROID) { el.hidden = false; el.innerHTML = '<h3>From all your photos</h3><p>This browser cannot open your camera folder. Open this page in Chrome to read all your photos at once.</p>'; } return; }
+  linked = await kv.get('folder'); const dir = linked; if (!el.isConnected) return;
+  const how = ANDROID ? '<p>Read every photo your camera took, in one go:</p><ol><li>Tap the button. Your phone\'s file window opens.</li><li>Open the folder DCIM. If you do not see it, open the menu and tap your phone\'s name first.</li><li>Tap Use this folder, then Allow.</li></ol><p>Photos are read on this phone and never uploaded.</p>' : '<p>Link it once. New photos in it are picked up whenever you open this page.</p>';
+  el.hidden = false; el.innerHTML = `<h3>${ANDROID ? 'From all your photos' : 'Or link a photo folder'}</h3>${dir ? `<p>Linked to <b>${esc(dir.name)}</b>. ${ANDROID ? 'Tap Check now after a trip to read the new photos.' : 'New photos are picked up whenever you open this page.'}</p>` : how}<div class="acts"><button type="button"${ANDROID && !dir ? ' class="hot"' : ''} data-a="link">${dir ? 'Link a different folder' : ANDROID ? 'Open my camera folder' : 'Link a folder'}</button>${dir ? '<button type="button" data-a="scan">Check now</button><button type="button" data-a="unlink">Unlink</button>' : ''}</div>`;
 }
 const folderActs = {
   link: async () => {
-    let h; try { h = await showDirectoryPicker({ id: 'photos', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast('That folder could not be opened. Try a folder inside Pictures.'); return; }
-    await kv.set('folder', h); await kv.del('seen'); scanFolder(h, true);
+    let h; try { h = await showDirectoryPicker({ id: 'photos', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast(`That folder could not be opened. Try ${ANDROID ? 'DCIM, or Camera inside it' : 'a folder inside Pictures'}.`); return; }
+    scans++; await kv.set('folder', h); await kv.del('seen'); await kv.del('found'); scanFolder(h, true);
   },
   scan: async () => { if ((await linked.requestPermission({ mode: 'read' })) === 'granted') scanFolder(linked, true); else toast('The browser needs permission to read that folder.'); },
-  unlink: async () => { await kv.del('folder'); await kv.del('seen'); folderBox(); },
+  unlink: async () => { scans++; await kv.del('folder'); await kv.del('seen'); await kv.del('found'); folderBox(); },
 };
+/** Keeps count in a window of its own while many photos are read, and keeps a phone from going to sleep. Closing it stops the reading. */
+function progress(stopped) {
+  let lock; navigator.wakeLock?.request('screen').then((l) => { lock = l; if (over) l.release(); }).catch(() => {}); let over = false;
+  dialog(`<h2>Reading your photos</h2><p id="count" role="status">Starting...</p><p>Keep this page open. With thousands of photos this can take a few minutes.</p><div class="acts"><button type="button" data-a="x">Stop</button></div>`);
+  const line = $('count'); return { stopped: () => !line.isConnected || !$('dlg').open, say: (s) => { line.textContent = s; }, end: () => { over = true; lock?.release(); } };
+}
+const noPlace = (n, folder) => `${many(n, 'photo has', 'photos have')} no location saved.${folder ? ' If that is most of them, turn on location in your camera app for the next trip.' : ANDROID ? ' If your camera does save it, open the camera folder instead: Android removes the location from photos picked one by one.' : IOS ? ' In the photo picker, tap Options and turn Location on, then pick them again.' : ''}`;
 
 async function readFiles(files) {
-  const points = [], bad = []; let blank = 0, read = 0;
+  const points = [], bad = [], p = files.length > 20 ? progress() : null; let blank = 0, read = 0;
   for (const [i, f] of files.entries()) {
-    if (files.length > 20 && i % 20 === 0) { toast(`Reading ${i + 1} of ${files.length}...`); await new Promise((r) => setTimeout(r)); }
+    if (p && i % 20 === 0) { p.say(`${num(i)} of ${num(files.length)} read`); await new Promise((r) => setTimeout(r)); if (p.stopped()) return p.end(); }
     try { const t = await pointsOf(f); if (!t) { blank++; continue; } if (!t.points.length) throw new Error('empty'); read++; for (const p of t.points) points.push({ ...p, plan: !t.recorded }); } catch { bad.push(f.name); }
   }
-  reviewVisits(points, { read, blank, bad });
+  p?.end(); reviewVisits(points, { read, blank, bad });
 }
-function reviewVisits(points, { read, blank, bad }) {
+function reviewVisits(points, { read, blank, bad, folder }) {
   const been = visitsIn(points.filter((p) => !p.plan), locator), ids = new Set(been.map((v) => v.id)), plans = visitsIn(points.filter((p) => p.plan), locator).filter((v) => !ids.has(v.id)).map((v) => ({ ...v, how: 'plan' }));
   const list = [...been, ...plans].filter((v) => byId.has(v.id));
-  const skip = `${bad.length ? `<p class="warn">Could not read: ${esc(bad.slice(0, 5).join(', '))}${bad.length > 5 ? ` and ${bad.length - 5} more` : ''}.</p>` : ''}${blank ? `<p class="warn">${many(blank, 'photo has', 'photos have')} no location saved.</p>` : ''}`;
+  const skip = `${bad.length ? `<p class="warn">Could not read: ${esc(bad.slice(0, 5).join(', '))}${bad.length > 5 ? ` and ${bad.length - 5} more` : ''}.</p>` : ''}${blank ? `<p class="warn">${noPlace(blank, folder)}</p>` : ''}`;
   if (!list.length) return dialog(`<h2>No countries found</h2><p>${many(read, 'file', 'files')} with a location read.</p>${skip}<div class="acts"><button type="button" data-a="x">Close</button></div>`);
   const why = (v) => ({ sure: '', border: `right at the border with ${byId.get(v.other)?.name ?? 'a neighbour'}`, flown: 'only flown over', plan: 'from a file with no times, maybe only a plan' }[v.how]), fresh = list.filter((v) => !(v.id in store.data.visits)).length;
   dialog(`<h2>${many(list.length, 'country', 'countries')} found</h2><p>${fresh ? `${fresh} new.` : 'You already ticked all of them.'}${list.some((v) => v.how !== 'sure') ? ' Doubtful ones are listed last and start unticked.' : ''}</p>${skip}
@@ -322,15 +364,24 @@ function reviewVisits(points, { read, blank, bad }) {
   });
 }
 
+let scans = 0;          // only the latest scan goes on
 async function scanFolder(dir, loud) {
-  const seen = new Set((await kv.get('seen')) ?? []), points = []; let bad = 0, blank = 0, read = 0;
-  const walk = async (d, depth, at) => { for await (const [n, h] of d.entries()) { if (h.kind === 'directory') { if (depth < 4) await walk(h, depth + 1, at + n + '/'); } else if (TRACK.test(n) || PHOTO.test(n)) {
-    const key = at + n; if (seen.has(key)) continue;
-    try { const t = await pointsOf(await h.getFile()); if (!t) blank++; else if (t.recorded) { read++; points.push(...t.points); } } catch { bad++; } seen.add(key);
-    if (loud && (read + blank) % 50 === 0) toast(`Reading photos, ${num(read + blank)} so far...`); } } };
-  try { await walk(dir, 0, ''); } catch { return loud && toast('That folder could not be read. Link it again.'); }
-  await kv.set('seen', [...seen]);
-  if (loud) { if (points.length) return reviewVisits(points, { read, blank, bad: [] }); closeDialog(); return toast(`Nothing new in that folder.${blank ? ` ${many(blank, 'photo has', 'photos have')} no location saved.` : ''}${bad ? ` ${bad} unreadable.` : ''}`); }   // you are watching: you get the last word
+  const me = ++scans, p = loud ? progress() : null, off = () => me !== scans || !!p?.stopped(), seen = new Set((await kv.get('seen')) ?? []), points = (await kv.get('found')) ?? [];      // found: what a scan that was cut short had read
+  let bad = 0, blank = 0, read = 0, group = [], kept = 0;
+  const keep = async () => { if (me !== scans) return; await kv.set('found', points); await kv.set('seen', [...seen]); };
+  const flush = async () => {          // eight files at a time: a phone holds thousands
+    const now = group; group = [];
+    await Promise.all(now.map(async ([key, h]) => { try { const t = await pointsOf(await h.getFile()); if (!t) blank++; else if (t.recorded) { read++; for (const q of t.points) points.push(q); } } catch { bad++; } seen.add(key); }));
+    const n = read + blank + bad; p?.say(`${num(n)} read so far`); if (n - kept >= 400) { kept = n; await keep(); }
+  };
+  const walk = async (d, depth, at) => { for await (const [n, h] of d.entries()) {
+    if (off()) return; if (n.startsWith('.')) continue;          // thumbnails and the bin
+    if (h.kind === 'directory') { if (depth < 4) await walk(h, depth + 1, at + n + '/'); } else if ((TRACK.test(n) || PHOTO.test(n)) && !seen.has(at + n)) { group.push([at + n, h]); if (group.length >= 8) await flush(); }
+  } };
+  try { await walk(dir, 0, ''); if (!off()) await flush(); } catch { await keep(); p?.end(); if (me === scans && loud) { closeDialog(); toast('That folder could not be read. Link it again.'); } return; }
+  p?.end(); if (off()) { await keep(); return; }
+  await kv.set('seen', [...seen]); await kv.del('found');
+  if (loud) { if (points.length || blank) return reviewVisits(points, { read, blank, bad: [], folder: true }); closeDialog(); return toast(`Nothing new in that folder.${bad ? ` ${bad} unreadable.` : ''}`); }   // you are watching: you get the last word
   const was = snapshot(), got = addVisits(visitsIn(points, locator).filter((v) => v.how === 'sure' && byId.has(v.id) && !(v.id in store.data.visits)).map((v) => ({ id: v.id, date: localDay(v.t) }))).map((i) => byId.get(i).name);
   if (got.length) { persist(); refresh(); toast(`Photo sync: ${got.slice(0, 3).join(', ')}${got.length > 3 ? ` and ${got.length - 3} more` : ''} ticked off.`, 'Undo', () => restore(was)); }
 }
@@ -380,7 +431,14 @@ function wire() {
     if (e.target.closest('.tick')) setDone(id, !(id in visits())); else if (e.target.closest('[data-open]')) select(id);
   };
   $('skyline').onclick = (e) => { const id = e.target.closest('g')?.dataset.id; if (id) select(id); };
-  $('wall').onclick = (e) => { const id = e.target.closest('.print')?.dataset.id; if (id) select(id); };
+  $('wall-sort').innerHTML = $('sort').innerHTML; $('wall-sort').oninput = (e) => { $('sort').value = e.target.value; renderRows(); renderWall(); };
+  const wallKeys = () => [...$('prints').querySelectorAll('[data-fold]')];
+  $('wall-fold').onclick = () => { const folds = new Set(store.data.folds), b = wallKeys(), close = b.some((x) => x.ariaExpanded === 'true'); for (const x of b) if (close) folds.add(x.dataset.fold); else folds.delete(x.dataset.fold); setFolds(folds); renderWall(); };
+  $('wall').onclick = (e) => {
+    const key = e.target.closest('[data-fold]')?.dataset.fold;
+    if (key) { const folds = new Set(store.data.folds); if (!folds.delete(key)) folds.add(key); setFolds(folds); renderWall(); const h = wallKeys().find((x) => x.dataset.fold === key); h.focus({ preventScroll: true }); return h.closest('.land').scrollIntoView({ block: 'nearest' }); }
+    const id = e.target.closest('.print')?.dataset.id; if (id) select(id);
+  };
   $('card').onclick = (e) => {
     if (!sel) return;
     if (e.target.closest('[data-x]')) select(null); else if (e.target.closest('[data-done]')) setDone(sel, !(sel in store.data.visits));
@@ -422,7 +480,7 @@ async function openShared() {
 
 async function start() {
   store.load();
-  try { let raw; [cfg, places, lists, published, raw] = await Promise.all(['config.json', 'data/places.json', 'data/lists.json', 'data/progress.json', 'data/shapes.json'].map(getJson)); shapes = unpack(raw); }
+  try { let raw; [cfg, places, lists, published, raw, spots] = await Promise.all(['config.json', 'data/places.json', 'data/lists.json', 'data/progress.json', 'data/shapes.json', 'data/flags.json'].map(getJson)); shapes = unpack(raw); }
   catch (e) { console.error(e); $('rows').innerHTML = '<div class="empty"><p>The country list could not be loaded. Check your connection and reload.</p></div>'; return; }
   places.forEach((p, i) => { byId.set(p.id, p); placeOrder.set(p.id, i); }); locator = new Locator(shapes.polys);
   for (const l of store.data.lists) l.ids = l.ids.filter((i) => byId.has(i));

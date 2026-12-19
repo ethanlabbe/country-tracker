@@ -98,15 +98,19 @@ button:disabled { opacity: .5; cursor: default; }
 :root[data-theme='night'] .sketch { filter: grayscale(.7) contrast(.85) brightness(.6); }
 .card .art { border-bottom: 2px solid var(--ink); }
 .card-in { padding: 12px 14px 14px; display: grid; gap: 10px; } .card h2 { font-size: 30px; }
-.card .x { position: absolute; right: 8px; top: 8px; width: 36px; padding: 0; }
+.card .x { position: absolute; right: 8px; top: 8px; width: 36px; padding: 0; } .card .corner .x { top: auto; bottom: 10px; }      /* the flag has the top corner there */
 .facts { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; } .facts div { display: flex; gap: 6px; } .facts dt { color: var(--muted); } .facts dd { margin: 0; }
 .card .row2 { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; } .card .row2 > button { flex: 1 1 auto; }
 .card label { display: grid; gap: 2px; } .card textarea { width: 100%; min-height: 56px; resize: vertical; }
 .warn { border-left: 4px solid var(--accent); padding-left: 10px; }
-/* a border stamp in the ink of the continent: ticket, round, oval or dashed */
-.stamp { position: absolute; left: 12px; top: 12px; transform: rotate(var(--tilt)); display: grid; place-content: center; justify-items: center; gap: 3px; min-width: 104px; padding: 8px 12px; color: var(--k); background: color-mix(in srgb, var(--paper) 88%, transparent); border: 5px double currentColor; text-transform: uppercase; text-shadow: var(--glow); box-shadow: var(--glow); pointer-events: none; }
-.stamp b, .print .stamp b { font: 25px/.8 var(--body); margin: 0; letter-spacing: 1px; } .stamp i { font: 17px/.9 var(--body); font-style: normal; white-space: nowrap; }
-.stamp.s1 { border-radius: 50%; min-width: 108px; min-height: 108px; } .stamp.s2 { border-radius: 50%; padding: 14px 22px; } .stamp.s3 { border-radius: 14px; border-style: dashed; border-width: 3px; outline: 2px solid currentColor; outline-offset: 2px; }
+/* A border stamp in the ink of the continent, worn where the rubber missed. Everything is measured in pixels of the 176 wide picture (--u), so it stays off the flag at every size:
+   a flag takes at most 70 of them on its side, the stamp at most 100 on the other. */
+.pic { display: block; position: relative; container-type: inline-size; }
+.stamp, .print .stamp { position: absolute; --u: calc(100cqw / 176); --x: 52; --y: 41; --size: 96; width: calc(var(--size) * var(--u)); left: calc(var(--x) * var(--u)); top: calc(var(--y) * var(--u)); translate: -50% -50%; transform: rotate(var(--tilt)); color: var(--k); pointer-events: none; }
+.stamp.right, .print .stamp.right { left: calc((176 - var(--x)) * var(--u)); top: auto; bottom: calc(var(--y) * var(--u)); translate: -50% 50%; }
+.stamp svg { display: block; width: 100%; overflow: visible; fill: currentColor; mask: url(assets/art/worn.png) 0 0 / 160px; } [data-theme='night'] .stamp svg { filter: drop-shadow(0 0 3px currentColor); }
+.stamp text { font-family: var(--body); text-anchor: middle; text-transform: uppercase; } .stamp .out { fill: var(--paper); }
+.stamp .edge { fill: color-mix(in srgb, var(--paper) 90%, transparent); stroke: currentColor; stroke-width: 2.5; } .stamp .line { fill: none; stroke: currentColor; stroke-width: 1; } .stamp .dots { stroke-dasharray: 2 2; }
 .stamp.fresh { animation: thump .28s steps(5); } @keyframes thump { from { transform: rotate(var(--tilt)) scale(2.4); opacity: 0; } 70% { transform: rotate(var(--tilt)) scale(.92); opacity: 1; } }
 .mrz { margin: 0; padding: 7px 14px 8px; overflow: hidden; white-space: nowrap; font: 19px/1 var(--body); letter-spacing: 1px; color: var(--ink); background: var(--paper-2); border-top: 2px dotted var(--line); }
 
@@ -131,23 +135,26 @@ button:disabled { opacity: .5; cursor: default; }
 .empty { padding: 24px 16px; display: grid; gap: 12px; justify-items: start; }
 .foot { background: var(--paper); padding: 8px 16px; border-top: 2px solid var(--ink); font-size: 17px; line-height: 1.2; color: var(--muted); }
 
-.wall { overflow: auto; border-right: 4px solid var(--ink); padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 20px; align-content: start; grid-auto-rows: max-content; background: var(--paper-2) var(--weave) 0 0 / 384px; image-rendering: pixelated; }
+.wall { overflow: auto; border-right: 4px solid var(--ink); padding: 18px; background: var(--paper-2) var(--weave) 0 0 / 384px; image-rendering: pixelated; }
+.wall-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; } .wall-top select { margin-left: 6px; }
+.prints { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 20px; padding: 16px 0 6px; }
+.land { margin-top: 14px; } .land .area { top: -18px; z-index: 2; border: 2px solid var(--ink); } .land .area .fold { flex: 1; width: auto; min-height: 44px; justify-content: flex-start; gap: 12px; padding: 5px 16px; font-size: 24px; } .land .fold span + span { margin-left: auto; } .land .fold:hover span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .print { position: relative; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; min-height: max-content; padding: 8px 8px 10px; text-align: left; background: var(--paper); min-width: 0; box-shadow: 4px 4px 0 var(--shade); }
-.print b { font: 23px/1.1 var(--body); display: block; margin-top: 8px; overflow-wrap: anywhere; } .print span { font: 18px/1.2 var(--body); color: var(--muted); } .print .stamp { color: var(--k); left: 16px; top: 16px; }
-.wall .hero { grid-column: 1 / -1; width: 100%; aspect-ratio: 640 / 200; object-fit: cover; image-rendering: pixelated; border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--shade); }
+.print b { font: 23px/1.1 var(--body); display: block; margin-top: 8px; overflow-wrap: anywhere; } .print span { font: 18px/1.2 var(--body); color: var(--muted); }
+.wall .hero { display: block; width: 100%; aspect-ratio: 640 / 200; object-fit: cover; image-rendering: pixelated; border: 2px solid var(--ink); box-shadow: 4px 4px 0 var(--shade); }
 
 dialog { color: var(--ink); background: var(--paper); border: 4px solid var(--ink); box-shadow: 0 0 0 4px var(--paper-2), 10px 12px 0 4px rgb(0 0 0 / .45); padding: 0; width: min(680px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); }
 dialog::backdrop { background: rgb(8 10 30 / .62); }
-.dlg { padding: 18px 22px 22px; display: grid; gap: 14px; } .dlg h2 { font-size: 34px; padding-right: 48px; } .dlg h3 { font-size: 24px; }
+.dlg { padding: 18px 22px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; } .dlg select { max-width: 100%; } .dlg h2 { font-size: 34px; padding-right: 48px; } .dlg h3 { font-size: 24px; }
 .dlg .x { position: absolute; right: 14px; top: 14px; width: 36px; padding: 0; }
 .dlg textarea { width: 100%; min-height: 130px; resize: vertical; } .dlg input[type='text'] { width: 100%; }
 .dlg ol, .dlg ul { margin: 0; padding-left: 24px; display: grid; gap: 4px; } .dlg .acts { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .dlg .box { border: 2px dashed var(--ink); padding: 14px; display: grid; gap: 10px; justify-items: start; } .dlg .box.over { background: var(--paper-2); }
 .dlg summary { cursor: pointer; } .dlg details ul { margin-top: 8px; }
-.dlg .field { display: grid; gap: 4px; } .card input[type='text'] { width: 100%; } .found select { min-height: 32px; max-width: 100%; padding: 0 4px; font-size: 18px; } .dlg code { background: var(--paper-2); padding: 0 4px; }
+.dlg .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; } .card input[type='text'] { width: 100%; } .found select { min-height: 32px; max-width: 100%; padding: 0 4px; font-size: 18px; } .dlg code { background: var(--paper-2); padding: 0 4px; }
 .found { max-height: 320px; overflow: auto; border: 2px solid var(--ink); } .found div { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; padding: 5px 10px; border-bottom: 2px dotted var(--line); align-items: center; }
 .found input { width: 20px; height: 20px; min-height: 0; accent-color: var(--accent); margin: 0; } .found label { cursor: pointer; padding: 6px 0; overflow-wrap: anywhere; } .found small { font-size: 17px; color: var(--muted); } .found .bad { color: var(--accent); }
-.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 120px); background: var(--ink); color: var(--paper); padding: 10px 16px; border: 2px solid var(--paper); z-index: 40; display: flex; gap: 14px; align-items: center; max-width: calc(100vw - 32px); visibility: hidden; transition: transform .2s steps(5), visibility .2s; }
+.toast { position: fixed; inset: auto auto 28px 50%; margin: 0; overflow: visible; transform: translate(-50%, 120px); background: var(--ink); color: var(--paper); padding: 10px 16px; border: 2px solid var(--paper); z-index: 40; display: flex; gap: 14px; align-items: center; max-width: calc(100vw - 32px); visibility: hidden; transition: transform .2s steps(5), visibility .2s; }
 .toast.show { transform: translate(-50%, 0); visibility: visible; } .toast button { background: transparent; border-color: currentColor; box-shadow: none; }
 
 /* phones: one thing at a time. List picker and menu on top, Map / List / Gallery tabs at the bottom, nothing else. */
@@ -171,17 +178,17 @@ dialog::backdrop { background: rgb(8 10 30 / .62); }
   .cartouche, .maplibregl-ctrl-top-right, #n-sub { display: none; }
   .mapkeys { top: 10px; right: 10px; } .mapkeys button { min-height: 40px; } .chart:has(.card:not([hidden])) .mapkeys { display: none; }
   .card { left: 0; bottom: 0; width: 100%; max-width: none; max-height: 62%; border-width: 2px 0 0; outline: 0; box-shadow: none; } .card .art { aspect-ratio: 176 / 84; object-position: 50% 100%; } .card-in { padding: 10px 14px 14px; gap: 8px; } .card h2 { font-size: 28px; }
-  .card .x { width: 44px; height: 44px; }
+  .card .x { width: 44px; height: 44px; } .card .high .art { object-position: 50% 0; } .card .stamp { --x: 62; --y: 34; --size: 77; }      /* a flat picture: cut off the edge without the flag, and keep the stamp clear of the X */
 
   .ledger { overflow: auto; } .rows { flex: none; overflow: visible; border-top: 0; }
   .tally { padding: 10px 14px 0; } .tally strong { font-size: 44px; } .skyline { height: 52px; margin-inline: 14px; }
   .filters { position: sticky; top: 0; z-index: 2; flex-wrap: nowrap; gap: 6px; padding: 8px 14px; background: var(--paper); border-bottom: 2px solid var(--ink); } .filters .grow { flex-basis: 80px; } .filters select { max-width: 122px; min-height: 40px; } .filters input { min-height: 40px; }
   .area { top: 58px; scroll-margin-top: 58px; } .area button, .area button:hover { min-height: 44px; } .area .fold { width: 48px; } .area.range { scroll-margin-top: 102px; } .row { padding: 7px 12px 7px 14px; } .tick { width: 44px; height: 44px; }
-  .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; } .print { padding: 6px 6px 8px; box-shadow: 2px 2px 0 var(--shade); } .print b { font-size: 21px; }
+  .wall { padding: 12px; } .prints { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-top: 12px; } .land .area { top: -12px; } .wall-top { margin-bottom: 12px; } .wall-top select, .wall-top button { min-height: 44px; } .print { padding: 6px 6px 8px; box-shadow: 2px 2px 0 var(--shade); } .print b { font-size: 21px; }
   .toast { bottom: calc(var(--tabs) + 12px); width: max-content; }
 }
 /* a phone held sideways: the card sits beside the map instead of over it */
 @media (max-height: 520px) and (pointer: coarse) {
-  .card { left: auto; right: 0; top: 0; width: 46%; max-height: none; border-width: 0 0 0 2px; } .wall { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .card { left: auto; right: 0; top: 0; width: 46%; max-height: none; border-width: 0 0 0 2px; } .prints { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

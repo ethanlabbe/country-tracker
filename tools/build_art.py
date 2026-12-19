@@ -135,7 +135,13 @@ def portrait(p, theme):
         if best is None or c < best[0]: best = (c, x, y)
     _, x, y = best; im = Image.fromarray(a); d = ImageDraw.Draw(im); solid = np.asarray(f)[..., 3].min() > 200
     if solid: d.rectangle((x - 1, y - 1, x + fw + 1, y + fh + 1), fill=tuple(int(v) for v in ink)); d.rectangle((x - 1, y - 1, x + fw, y + fh), outline=tuple(int(v) for v in ink))
-    im.paste(f, (x, y), f); save(np.asarray(im), NAME[theme].format(p["id"]), 48)
+    im.paste(f, (x, y), f); save(np.asarray(im), NAME[theme].format(p["id"]), 48); SPOTS[p["id"]] = [x - 1, y - 1, fw + 3, fh + 3]
+
+def worn():
+    """where a rubber stamp took no ink: specks, and paler patches with more of them. Used as a mask."""
+    N = 160; r = np.random.default_rng(7); wave = sum(np.sin(2 * np.pi * (r.integers(-3, 4) * np.arange(N)[:, None] + r.integers(-3, 4) * np.arange(N) + N * r.random()) / N) for _ in range(6)) / 6
+    holes = r.random((N, N)) < np.clip(.05 + .5 * (wave - .12), .03, .4); im = np.zeros((N, N, 4), np.uint8); im[..., 3] = np.where(holes, 60, 255)
+    Image.fromarray(im).save(OUT / "worn.png", optimize=True)
 
 def guilloche(theme):
     """the fine woven lines of security paper, as a tile that repeats"""
@@ -170,11 +176,14 @@ def title_font(size):
     if not f.exists(): t = TTFont(R / "assets/fonts/Jersey10.woff2"); t.flavor = None; t.save(f)
     return ImageFont.truetype(str(f), size)
 
+spots = R / "data/flags.json"; SPOTS = json.loads(spots.read_text("utf8")) if spots.exists() else {}        # where the flag is in each picture: x, y, width, height. The site keeps its stamp off it.
 for i, p in enumerate(places):
     for t in ("day", "night"):
         if p["id"] in ONLY or "all" in ONLY or (not ONLY and not (OUT / NAME[t].format(p["id"])).exists()): portrait(p, t)
     if len(tiles) > 400: tiles.clear()
     if i % 25 == 0: print(i, p["name"], flush=True)
+spots.write_text(json.dumps(dict(sorted(SPOTS.items())), separators=(",", ":")), "utf8")
+if ONLY & {"paper", "all"} or not (OUT / "worn.png").exists(): worn()
 for t in ("day", "night"):
     if ONLY & {"paper", "all"} or (not ONLY and not (OUT / f"paper-{t}.png").exists()): guilloche(t)
 for l in lists:
