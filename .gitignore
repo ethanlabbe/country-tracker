@@ -1,0 +1,13 @@
+__pycache__/
+_site/
+
+# personal tracks, photos and location history: never publish these
+*.gpx
+*.tcx
+*.kml
+*.jpg
+*.jpeg
+*.heic
+Timeline*.json
+location-history*.json
+Records.json

@@ -1,0 +1,21 @@
+[
+ {"id": "world", "group": "World", "name": "Every Country", "pick": "countries",
+  "about": "The 193 members of the United Nations, its two observers (Palestine and Vatican City), Kosovo and Taiwan."},
+ {"id": "largest", "group": "World", "name": "The 20 Largest", "pick": "largest", "about": "The 20 biggest countries by total area."},
+ {"id": "smallest", "group": "World", "name": "The 20 Smallest", "pick": "smallest", "about": "The 20 smallest countries by total area."},
+ {"id": "landlocked", "group": "World", "name": "Landlocked Countries", "pick": "landlocked", "about": "Countries with no sea coast. The Caspian does not count."},
+ {"id": "territories", "group": "World", "name": "Territories and Other Places", "pick": "territories",
+  "about": "Places with their own country code that are not on the list of countries, plus Antarctica. Uninhabited ones are left out."},
+ {"id": "africa", "group": "By continent", "name": "Africa", "pick": "continent:Africa", "about": "Every country in Africa."},
+ {"id": "asia", "group": "By continent", "name": "Asia", "pick": "continent:Asia", "about": "Every country in Asia, with Turkey and the Caucasus."},
+ {"id": "europe", "group": "By continent", "name": "Europe", "pick": "continent:Europe", "about": "Every country in Europe, with Cyprus and Russia."},
+ {"id": "north-america", "group": "By continent", "name": "North America", "pick": "continent:North America", "about": "Every country in North America, with Central America and the Caribbean."},
+ {"id": "south-america", "group": "By continent", "name": "South America", "pick": "continent:South America", "about": "Every country in South America."},
+ {"id": "oceania", "group": "By continent", "name": "Oceania", "pick": "continent:Oceania", "about": "Every country in Oceania."},
+ {"id": "european-union", "group": "Clubs", "name": "European Union", "checked": "2026-12-18", "count": 27, "about": "The 27 member states.",
+  "pick": "AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE"},
+ {"id": "schengen", "group": "Clubs", "name": "Schengen Area", "checked": "2026-12-18", "count": 29, "about": "The 29 countries with no routine checks at their shared borders. Cyprus has been cleared to join but is not in yet.",
+  "pick": "AT BE BG HR CZ DK EE FI FR DE GR HU IS IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE CH"},
+ {"id": "commonwealth", "group": "Clubs", "name": "The Commonwealth", "checked": "2026-12-18", "count": 56, "about": "The 56 member countries of the Commonwealth of Nations.",
+  "pick": "BW CM GA GM GH KE SZ LS MW MU MZ NA NG RW SC SL ZA TG UG TZ ZM BD BN IN MY MV PK SG LK AG BS BB BZ CA DM GD GY JM KN LC VC TT CY MT GB AU FJ KI NR NZ PG WS SB TO TV VU"}
+]
