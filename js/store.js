@@ -2,7 +2,7 @@
 // The names differ from Summit Ledger's on purpose: both sites live on the same origin and share its storage.
 const KEY = 'country-ledger.v1';
 /** visits: country id -> { date, note }. One record for every list. lists: [{ id, name, ids }], the lists a person made. */
-const blank = () => ({ visits: {}, notes: {}, lists: [], active: 'world', theme: null, globe: null, territories: false, folds: [] });
+const blank = () => ({ visits: {}, notes: {}, lists: [], active: 'world', theme: null, globe: null, territories: false, asked: [], folds: [] });
 
 export const store = {
   data: blank(),

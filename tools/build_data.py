@@ -1,16 +1,16 @@
 # /// script
 # dependencies = ["shapely", "topojson"]
 # ///
-"""Builds data/places.json, data/lists.json and data/shapes.json from open data.
+"""Builds data/places.json, data/lists.json, data/shapes.json, data/club.json and data/club-shapes.json from open data.
 
 usage: uv run tools/build_data.py <cache-dir>      (sources are downloaded into the cache once)
 """
-import json, sys, time, urllib.parse, urllib.request
+import json, math, sys, time, urllib.parse, urllib.request
 from collections import Counter
 from pathlib import Path
-import topojson
+import numpy as np, topojson
 from shapely.geometry import LineString, Point, Polygon, box, mapping, shape
-from shapely import union_all
+from shapely import transform, union_all
 from shapely.ops import polylabel
 
 R = Path(__file__).resolve().parent.parent
@@ -19,6 +19,9 @@ NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geoj
 SOURCES = {
     "ne.geojson": NE + "ne_10m_admin_0_countries_iso.geojson",       # borders as the ISO / UN sees them
     "ne_default.geojson": NE + "ne_10m_admin_0_countries.geojson",   # only for Kosovo, which ISO does not list
+    "admin1.geojson": NE + "ne_10m_admin_1_states_provinces.geojson",       # these three only to cut out the places on the club list
+    "subunits.geojson": NE + "ne_10m_admin_0_map_subunits.geojson",
+    "disputed.geojson": NE + "ne_10m_admin_0_disputed_areas.geojson",
     "countries.json": "https://raw.githubusercontent.com/mledoze/countries/master/countries.json",
     "population.json": "https://api.worldbank.org/v2/country/all/indicator/SP.POP.TOTL?format=json&mrnev=1&per_page=500",
 }
@@ -137,45 +140,150 @@ assert len(countries) == 197, len(countries)
 for p in places: del p["landlocked"]
 
 # ---- shapes: one topology, so neighbours share the same border line however much it is simplified
-ids = [c.lower() for c in shapes]
-topo = topojson.Topology([{"type": "Feature", "id": c.lower(), "properties": {}, "geometry": mapping(g)} for c, (g, _) in shapes.items()], prequantize=False, topology=True).to_dict()
 Q = 5000
 def thin(arc):
     line = LineString(arc); w, s, e, n = line.bounds
     out = [(round(x * Q), round(y * Q)) for x, y in line.simplify(min(0.012, max(e - w, n - s) / 40), preserve_topology=True).coords]
     out = [p for i, p in enumerate(out) if i == 0 or p != out[i - 1]]
     return out if len(out) > 1 else out * 2
-arcs = [thin(a) for a in topo["arcs"]]
-def rings(poly):
-    """a polygon without the holes that shrank to nothing, or nothing when its outline did"""
-    gone = [len({p for a in r for p in arcs[a if a >= 0 else ~a]}) < 3 for r in poly]
-    return [] if gone[0] else [r for r, g in zip(poly, gone) if not g]
-out, used = {}, {}
-for code, g in zip(ids, topo["objects"]["data"]["geometries"], strict=True):     # the library renumbers the ids but keeps the order
-    keep = [r for r in map(rings, g["arcs"]) if r]          # the library always nests these as polygons > rings > arcs
-    if not keep: raise SystemExit("nothing left of " + code)
-    out[code] = keep
-    for p in keep:
-        for r in p:
-            for a in r: used[a if a >= 0 else ~a] = 0
-for i, a in enumerate(sorted(used)): used[a] = i
-flat = []
-for a in sorted(used):
-    d, px, py = [], 0, 0
-    for x, y in arcs[a]: d += [x - px, y - py]; px, py = x, y
-    flat.append(d)
-out = {k: [[[used[a] if a >= 0 else ~used[~a] for a in r] for r in p] for p in v] for k, v in out.items()}
+parts_of = lambda g: [p for p in getattr(g, "geoms", [g]) if p.geom_type == "Polygon"]
 
-def ring(r): return [p for a in r for p in (arcs[a] if a >= 0 else arcs[~a][::-1])]
-before = {v: k for k, v in used.items()}
-for k, v in out.items():      # nobody may lose land to the simplification
-    now = sum(abs(Polygon([(x / Q, y / Q) for x, y in ring([before[a] if a >= 0 else ~before[~a] for a in p[0]])]).area) for p in v); was = sum(Polygon(p.exterior).area for p in (shapes[k.upper()][0].geoms if shapes[k.upper()][0].geom_type == "MultiPolygon" else [shapes[k.upper()][0]]))
-    if abs(now / was - 1) > 0.1: print(f"area of {k} changed: {was:.5f} -> {now:.5f}")
+def pack(shapes, file):
+    """{id: geometry} -> data/<file>, every border once"""
+    ids = list(shapes)
+    topo = topojson.Topology([{"type": "Feature", "id": k, "properties": {}, "geometry": mapping(g)} for k, g in shapes.items()], prequantize=False, topology=True).to_dict()
+    arcs = [thin(a) for a in topo["arcs"]]
+    def rings(poly):
+        """a polygon without the holes that shrank to nothing, or nothing when its outline did"""
+        gone = [len({p for a in r for p in arcs[a if a >= 0 else ~a]}) < 3 for r in poly]
+        return [] if gone[0] else [r for r, g in zip(poly, gone) if not g]
+    out, used = {}, {}
+    for code, g in zip(ids, topo["objects"]["data"]["geometries"], strict=True):     # the library renumbers the ids but keeps the order
+        keep = [r for r in map(rings, g["arcs"]) if r]          # the library always nests these as polygons > rings > arcs
+        if not keep: raise SystemExit("nothing left of " + code)
+        out[code] = keep
+        for p in keep:
+            for r in p:
+                for a in r: used[a if a >= 0 else ~a] = 0
+    for i, a in enumerate(sorted(used)): used[a] = i
+    flat = []
+    for a in sorted(used):
+        d, px, py = [], 0, 0
+        for x, y in arcs[a]: d += [x - px, y - py]; px, py = x, y
+        flat.append(d)
+    out = {k: [[[used[a] if a >= 0 else ~used[~a] for a in r] for r in p] for p in v] for k, v in out.items()}
+    def ring(r): return [p for a in r for p in (arcs[a] if a >= 0 else arcs[~a][::-1])]
+    before = {v: k for k, v in used.items()}
+    for k, v in out.items():      # nobody may lose land to the simplification
+        now = sum(abs(Polygon([(x / Q, y / Q) for x, y in ring([before[a] if a >= 0 else ~before[~a] for a in p[0]])]).area) for p in v); was = sum(Polygon(p.exterior).area for p in parts_of(shapes[k]))
+        if abs(now / was - 1) > 0.1: print(f"area of {k} changed: {was:.5f} -> {now:.5f}")
+    f = R / "data" / file; f.write_text(json.dumps({"scale": Q, "arcs": flat, "shapes": out}, separators=(",", ":")), "utf8", newline="\n")
+    print(file, len(out), "shapes,", len(flat), "arcs,", sum(len(a) for a in flat) // 2, "points,", f.stat().st_size // 1024, "KB")
 
 def dump(name, rows): (R / "data" / name).write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n", "utf8", newline="\n")
-dump("places.json", places); dump("lists.json", lists)
-(R / "data/shapes.json").write_text(json.dumps({"scale": Q, "arcs": flat, "shapes": out}, separators=(",", ":")), "utf8", newline="\n")
-print(len(places), "places,", len(flat), "arcs,", sum(len(a) for a in flat) // 2, "points,", (R / "data/shapes.json").stat().st_size // 1024, "KB of shapes")
-print(Counter(p["continent"] for p in countries), {l["id"]: len(l["ids"]) for l in lists}); print(sorted(Counter((p["continent"], p["region"]) for p in countries).items()))
+land = {c.lower(): g for c, (g, _) in shapes.items()}; pack(land, "shapes.json"); dump("places.json", places); dump("lists.json", lists)
+
+# ---- the Travelers' Century Club list: 330 places, many of them parts of a country. tools/club.json says how each is cut out.
+CLUB = json.loads((R / "tools/club.json").read_text("utf8")); SPLIT = CLUB["split"].split(); by_id = {p["id"]: p for p in places}
+NEF = {"a1": ("admin1.geojson", "iso_3166_2"), "sub": ("subunits.geojson", "SU_A3"), "def": ("ne_default.geojson", "ADMIN"), "odd": ("disputed.geojson", "BRK_NAME")}
+raw = {}
+def areas(how, want):
+    """the outline a cut asks for, straight from Natural Earth"""
+    if how == "edge": v = list(map(float, want)); return Polygon(list(zip(v[::2], v[1::2]))).buffer(0)
+    if how not in raw: name, key = NEF.get(how, NEF["a1"]); raw[how] = [(f["properties"], f["properties"][key], f["geometry"]) for f in source(name)["features"] if f["geometry"]]
+    if how in ("def", "odd"): want = [" ".join(want)]
+    hit = [shape(g).buffer(0) for p, k, g in raw[how] if (p["iso_a2"] == want[0] and (p["region"] or "").replace(" ", "%") in want[1:] if how == "reg" else k in want)]
+    assert hit, (how, want); return union_all(hit)
+def speck(p): return p.buffer(-0.0015).is_empty
+def cut(whole, how, want):
+    """-> (what is cut out, what stays). Islands go as a whole, so no slivers of coast stay behind."""
+    out, stay = [], []
+    if how == "box":
+        w, s, e, n = map(float, want)
+        for p in parts_of(whole): a, b, c, d = p.bounds; (out if w <= (a + c) / 2 <= e and s <= (b + d) / 2 <= n and c - a <= e - w and d - b <= n - s else stay).append(p)
+        return out, stay
+    area = areas(how, want)
+    for p in parts_of(whole):
+        bit = p.intersection(area); share = bit.area / p.area
+        if share > 0.97: out.append(p)
+        elif share and (big := [q for q in parts_of(bit) if not speck(q)]):
+            rest = parts_of(p.difference(union_all(big))); out += big + [q for q in rest if speck(q)]; stay += [q for q in rest if not speck(q)]
+        else: stay.append(p)
+    return out, stay
+def km2(g):
+    """area on the globe: in this projection equal areas stay equal"""
+    r = 6371.0088; return transform(g.segmentize(0.2), lambda v: np.column_stack([r * np.radians(v[:, 0]), r * np.sin(np.radians(v[:, 1]))])).area
+def rough(v): return round(v, 1) if v < 100 else int(float(f"{v:.3g}"))
+
+def wikidata(titles):
+    """Wikipedia page -> people, year and flag of the place, from Wikidata (CC0)"""
+    f = CACHE / "wikidata.json"; have = json.loads(f.read_text("utf8")) if f.exists() else {}; todo = [t for t in titles if t not in have]
+    for i in range(0, len(todo), 40):
+        q = urllib.parse.urlencode({"action": "query", "format": "json", "formatversion": 2, "redirects": 1, "prop": "pageprops", "ppprop": "wikibase_item", "titles": "|".join(todo[i:i + 40])})
+        d = json.loads(get("https://en.wikipedia.org/w/api.php?" + q))["query"]; step = {r["from"]: r["to"] for k in ("normalized", "redirects") for r in d.get(k, [])}; item = {p["title"]: p.get("pageprops", {}).get("wikibase_item") for p in d["pages"]}
+        for t in todo[i:i + 40]:
+            u = t
+            while u in step: u = step[u]
+            have[t] = {"item": item.get(u)}
+        ids = [have[t]["item"] for t in todo[i:i + 40] if have[t]["item"]]
+        e = json.loads(get("https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode({"action": "wbgetentities", "format": "json", "props": "claims|labels", "languages": "en", "ids": "|".join(ids)})))["entities"]
+        for t in todo[i:i + 40]:
+            c = e.get(have[t]["item"], {}).get("claims", {}); year = lambda s: int((s.get("qualifiers", {}).get("P585") or [{}])[0].get("datavalue", {}).get("value", {}).get("time", "+0000")[1:5])
+            n = [s for s in c.get("P1082", []) if s["rank"] != "deprecated" and "datavalue" in s["mainsnak"] and year(s)]; n = max(n, key=year, default=None)
+            fl = [s for s in c.get("P41", []) if s["rank"] != "deprecated" and "datavalue" in s["mainsnak"] and "P582" not in s.get("qualifiers", {})]; fl.sort(key=lambda s: s["rank"] != "preferred")
+            have[t].update(label=e.get(have[t]["item"], {}).get("labels", {}).get("en", {}).get("value"), pop=int(float(n["mainsnak"]["datavalue"]["value"]["amount"])) if n else None, year=year(n) if n else None, flag=fl[0]["mainsnak"]["datavalue"]["value"] if fl else None)
+        time.sleep(1)
+    f.write_text(json.dumps(have, ensure_ascii=False, indent=1), "utf8"); return have
+
+REGION = {p["region"]: p["continent"] for p in places} | {"Northern Asia": "Asia"}
+MONEY = {"yb": "Euro", "yn": "Turkish lira", "tq": "Transnistrian ruble", "xs": "Somaliland shilling", "ah": "Russian ruble", "xo": "Russian ruble", "mi": "United States dollar", "wk": "United States dollar", "io": "United States dollar"}
+TALK = {"yn": ["Turkish"], "yb": ["English", "Greek"], "ah": ["Abkhaz", "Russian"], "xo": ["Ossetian", "Russian"], "tq": ["Russian", "Romanian", "Ukrainian"], "xs": ["Somali", "Arabic"], "mi": ["English"], "wk": ["English"], "io": ["English"]}
+APART = {"md", "ge"}      # the World Bank leaves Transnistria, Abkhazia and South Ossetia out of these
+left = {k: g for k, g in land.items() if k in by_id}; mine = {}
+for id, code, name, of, region, town, how, page, also in CLUB["places"]:
+    if how == "rest": continue
+    got = []
+    for step in how.split(";"):
+        do, *want = step.split(); do, _, src = do.partition("@"); src = src or of
+        if do == "all": got += parts_of(land[want[0].lower()]); continue
+        if src not in left:                     # an island the list of countries leaves out, such as Wake or Kerguelen
+            got += cut(land[src], do, want)[0] if src else parts_of(areas(do, want)); continue
+        out, stay = cut(left[src], do, want)
+        if not out: print(name, "is missing from its country, taken from the province map"); out = parts_of(areas(do, want))
+        got += out; left[src] = union_all(stay)
+    assert got, name; mine[id] = union_all(got).buffer(0)
+for id, _, name, of, *_, how, page, also in CLUB["places"]:
+    if how == "rest": mine[id] = left.pop(of)
+for k in SPLIT:
+    if k in left: g = left.pop(k); print("not on the list, part of", k, round(km2(g)), "km2", [round(v, 1) for v in g.bounds] if not g.is_empty else "")
+data = wikidata([t for r in CLUB["places"] for t in r[7].split("|")] + list(CLUB["people"].values())); taken_from = {}; extra = []
+guide = wikivoyage([t for r in CLUB["places"] for t in (CLUB["guide"].get(r[0], r[2]), r[7].split("|")[0])])
+CLAIM = {"qg": (-74, -25), "qb": (-80, -20), "qc": (-90, -53)}       # these three claim the same land: the map shares it out, the size is that of the whole claim
+for id, code, name, of, region, town, how, page, also in CLUB["places"]:
+    g = mine[id]; par = by_id.get(of); d = [data[t] for t in page.split("|")]; d = {"pop": sum(x["pop"] for x in d), "year": min(x["year"] for x in d)} if all(x["pop"] for x in d) else {"pop": None}; big = max(parts_of(g), key=lambda p: p.area); at = polylabel(big, big.area ** .5 / 50)
+    size = km2(land["aq"].intersection(box(CLAIM[id][0], -90.1, CLAIM[id][1], -60))) if id in CLAIM else km2(g); trip = guide[CLUB["guide"].get(id, name)] or guide[page.split("|")[0]]
+    r = {"id": id, "code": code, "name": name, "kind": "part", "of": of, "continent": REGION[region], "region": region, "capital": town, "area": rough(size), "pop": d["pop"], "popYear": d.get("year"),
+        "languages": TALK.get(id, par["languages"] if par else []), "money": MONEY.get(id, par["money"] if par else ""), "lat": round(at.y, 3), "lon": round(at.x, 3), "box": main_box(g), "aliases": also,
+        "url": "https://en.wikivoyage.org/wiki/" + urllib.parse.quote(trip.replace(" ", "_")) if trip else par["url"] if par else ""}
+    if page == (par and par["name"]): r["pop"], r["popYear"] = int(float(f"{par['pop'] - sum(q.get('pop', 0) for q in extra if q['of'] == of):.3g}")), par["popYear"]       # Egypt without Sinai
+    elif not d["pop"]: del r["pop"], r["popYear"]
+    extra.append(r)
+    if of and of not in SPLIT: taken_from.setdefault(of, []).append(r)
+for k, out in taken_from.items():               # what is left of a country once its parts stand on their own
+    p = by_id[k]; g = left[k]; at = Point(p["lon"], p["lat"]); away = sum(r.get("pop", 0) for r in out) if k not in APART else 0
+    if g.distance(at) > 0.3: big = max(parts_of(g), key=lambda q: q.area); at = polylabel(big, big.area ** .5 / 50)
+    r = {**p, "name": CLUB["rename"].get(k, p["name"]), "area": rough(p["area"] - sum(km2(mine[r["id"]]) for r in out)), "pop": int(float(f"{p['pop'] - away:.3g}")) if away else p["pop"],
+        "lat": round(at.y, 3), "lon": round(at.x, 3), "box": main_box(g), "apart": [q["id"] for q in out], "aliases": [p["name"]] * (k in CLUB["rename"]) + p["aliases"]}
+    if k in CLUB["people"]: r["pop"], r["popYear"] = data[CLUB["people"][k]]["pop"], data[CLUB["people"][k]]["year"]
+    elif any("pop" not in q for q in out): r["pop"] = p["pop"]; r["popAll"] = True         # nobody counts those people apart: this is the whole country
+    if max(abs(a - b) for a, b in zip(r["box"], p["box"])) > 0.05 * max(p["box"][2] - p["box"][0], p["box"][3] - p["box"][1]): r["art"] = k + "-club"      # its picture changes too
+    extra.append(r)
+now = {p["id"]: p for p in places if p["id"] not in SPLIT} | {r["id"]: r for r in extra}; assert len(now) == CLUB["count"], len(now)
+rows = sorted(now.values(), key=lambda p: (order[p["continent"]], p["region"], p["name"])); names = Counter(p["name"] for p in rows); assert max(names.values()) == 1
+pack({p["id"]: mine.get(p["id"], left.get(p["id"])) for p in rows}, "club-shapes.json")
+(R / "data/club.json").write_text(json.dumps({"source": CLUB["source"], "asOf": CLUB["asOf"], "split": SPLIT, "ids": [p["id"] for p in rows]}, separators=(",", ":"))[:-1] + ',"places":[\n' + ",\n".join(json.dumps(r, ensure_ascii=False) for r in extra) + "\n]}\n", "utf8", newline="\n")
+for r in extra: print(r["id"], "|", r["name"], "|", r["area"], "km2 |", r.get("pop"), r.get("popYear"), "|", r["url"][30:], "|", r.get("popAll", ""), "|", r["box"], r.get("art", ""))
+
+print(len(places), "places", Counter(p["continent"] for p in countries), {l["id"]: len(l["ids"]) for l in lists}); print(sorted(Counter((p["continent"], p["region"]) for p in countries).items()))
 print("no travel guide:", [p["name"] for p in places if not p["url"]]); print("population not from this decade:", [(p["name"], p["popYear"]) for p in places if p["popYear"] < 2020])
 print([(p["name"], p["box"]) for p in places if p["box"][2] - p["box"][0] > 45 or p["id"] in ("fj", "ki", "va", "no", "fr")])

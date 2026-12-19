@@ -44,8 +44,8 @@ export class Locator {
     }
     return [...best].sort((a, b) => a[1] - b[1]);
   }
-  /** the country at a point. A beach or a ferry deck counts for the nearest coast within `km`. */
-  at(lat, lon, km = 20) { return this.inside(lat, lon) ?? this.near(lat, lon, km)[0]?.[0] ?? null; }
+  /** the country at a point. A beach or a ferry deck counts for the nearest coast within `km`, further out in Antarctica, where the coast is drawn roughly. */
+  at(lat, lon, km = lat < -60 ? 60 : 20) { return this.inside(lat, lon) ?? this.near(lat, lon, km)[0]?.[0] ?? null; }
 }
 
 /** points -> [{ id, t, how }], how: 'sure', 'border' (within 1.5 km of a neighbour, where the outlines cannot tell) or 'flown' */

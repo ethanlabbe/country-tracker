@@ -64,7 +64,7 @@ export function frame(places) {
   const europe = places.length > 1 && places.every((p) => p.continent === 'Europe');           // or Siberia would push the rest into a corner
   const b = places.map(({ id, box }) => { const [w, s, e, n] = europe && id === 'ru' ? [28, 43, 58, 69] : box; const t = Math.round((mid - (w + e) / 2) / 360) * 360; return [w + t, s, e + t, n]; });
   const out = [Math.min(...b.map((v) => v[0])), Math.max(-84, Math.min(...b.map((v) => v[1]))), Math.max(...b.map((v) => v[2])), Math.min(83, Math.max(...b.map((v) => v[3])))];
-  if (out[2] - out[0] > 300) return [-170, Math.max(out[1], places.some((p) => p.id === 'aq') ? -82 : -57), 190, Math.min(out[3], 78)];
+  if (out[2] - out[0] > 300) return [-170, Math.max(out[1], places.some((p) => p.box[1] < -80) ? -82 : -57), 190, Math.min(out[3], 78)];
   return out;
 }
 const EARTH = 40075;   // km around
@@ -73,10 +73,7 @@ export class CountryMap {
   constructor(el, { theme, globe, shapes, locator, onSelect, onFail }) {
     this.onSelect = onSelect; this.marks = new Map(); this.names = []; this.theme = theme; this.globe = globe; this.places = [];
     const small = matchMedia('(max-width: 820px), (max-height: 520px) and (pointer: coarse)').matches; this.small = small;
-    this.polys = shapes.polys; this.locator = locator;
-    this.land = { type: 'FeatureCollection', features: Object.entries(shapes.polys).map(([id, c]) => ({ type: 'Feature', properties: { id }, geometry: { type: 'MultiPolygon', coordinates: c } })) };
-    const lines = (kind, l) => ({ type: 'Feature', properties: { kind }, geometry: { type: 'MultiLineString', coordinates: l.flatMap(cut) } });
-    this.borders = { type: 'FeatureCollection', features: [lines('border', shapes.borders), lines('coast', shapes.coast)] };
+    this.setOutlines({ shapes, locator });
     el.classList.toggle('space', globe);
     this.map = new ml.Map({
       container: el, style: style(theme, globe), center: [11, 25], zoom: 1, maxPitch: 60, minZoom: -1, maxZoom: 13,
@@ -99,6 +96,14 @@ export class CountryMap {
     this.map.getCanvas().setAttribute('aria-label', 'Map of countries. Every country is also in the list.');
   }
 
+  /** the countries as the world draws them, or cut up the way the territories list counts them */
+  setOutlines({ shapes, locator }) {
+    if (this.polys === shapes.polys) return; this.polys = shapes.polys; this.locator = locator;
+    this.land = { type: 'FeatureCollection', features: Object.entries(shapes.polys).map(([id, c]) => ({ type: 'Feature', properties: { id }, geometry: { type: 'MultiPolygon', coordinates: c } })) };
+    const lines = (kind, l) => ({ type: 'Feature', properties: { kind }, geometry: { type: 'MultiLineString', coordinates: l.flatMap(cut) } });
+    this.borders = { type: 'FeatureCollection', features: [lines('border', shapes.borders), lines('coast', shapes.coast)] };
+    if (this.map?.getSource('land')) this.fill();
+  }
   /** a new style starts empty: put the countries and their state back */
   fill() {
     if (!this.map.hasImage('dots')) this.map.addImage('dots', dots(this.theme));

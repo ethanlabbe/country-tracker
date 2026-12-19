@@ -6,7 +6,7 @@
 usage: uv run tools/build_art.py <cache-dir> [place-id | hero | paper | social | all ...]
 Without names it draws only what is missing. Run build_data.py before it.
 """
-import io, json, math, sys, urllib.request, zipfile
+import io, json, math, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np, resvg_py
@@ -18,12 +18,17 @@ CACHE = Path(sys.argv[1]); (CACHE / "dem").mkdir(parents=True, exist_ok=True); O
 FLAGS = "https://codeload.github.com/hampusborgos/country-flags/zip/refs/heads/main"
 DEM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/"
 places = json.loads((R / "data/places.json").read_text("utf8")); lists = json.loads((R / "data/lists.json").read_text("utf8"))
-S = json.loads((R / "data/shapes.json").read_text("utf8"))
-ARCS = [np.cumsum(np.array(a).reshape(-1, 2), axis=0) / S["scale"] for a in S["arcs"]]
-def ring(r): return np.concatenate([ARCS[a] if a >= 0 else ARCS[~a][::-1] for a in r])
-SHAPES = {k: [[ring(r) for r in p] for p in v] for k, v in S["shapes"].items()}
+club = json.loads((R / "data/club.json").read_text("utf8"))["places"]; CLUB = json.loads((R / "tools/club.json").read_text("utf8"))        # the places only the Travelers' Century Club counts, and countries that look different without them
+def outlines(file):
+    S = json.loads((R / "data" / file).read_text("utf8")); arcs = [np.cumsum(np.array(a).reshape(-1, 2), axis=0) / S["scale"] for a in S["arcs"]]
+    return {k: [[np.concatenate([arcs[a] if a >= 0 else arcs[~a][::-1] for a in r]) for r in p] for p in v] for k, v in S["shapes"].items()}
+SHAPES = outlines("shapes.json")
 
-def fetch(url): return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "country-ledger-build/1.0"}), timeout=60).read()
+def fetch(url, tries=6):
+    try: return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "country-ledger-build/1.0"}), timeout=60).read()
+    except urllib.error.HTTPError as e:
+        if e.code != 429 or not tries: raise
+        time.sleep(int(e.headers.get("Retry-After") or 20) + 1); return fetch(url, tries - 1)        # asked to slow down
 tiles = {}
 def tile(z, x, y):
     n = 2 ** z; x %= n
@@ -56,8 +61,8 @@ INKS = {
     "day": {"Africa": ("1a7048", "c98a1e"), "Asia": ("bd3026", "d9962e"), "Europe": ("2456a8", "b0568c"), "North America": ("81389a", "dd7a4a"), "South America": ("a64a0c", "4f8a3c"), "Oceania": ("0a6c7c", "dc6f62"), "Antarctica": ("4a5a70", "8fa9c8")},
     "night": {"Africa": ("4dff9a", "f4ff5c"), "Asia": ("ff6b8e", "ffc14d"), "Europe": ("62bcff", "c98bff"), "North America": ("d893ff", "ff7fb0"), "South America": ("ffa552", "b6ff5c"), "Oceania": ("38f0e2", "8f9bff"), "Antarctica": ("cfdaff", "8fe8ff")},
 }
-ICE = {'aq', 'gl', 'sj'}
-LAND = {p["id"]: list(INKS["day"]).index(p["continent"]) for p in places}
+ICE = {'aq', 'gl', 'sj', 'qg', 'qu', 'qb', 'qc', 'qz', 'qn'}
+LAND = {p["id"]: list(INKS["day"]).index(p["continent"]) for p in places + club}
 mix = lambda a, b, t: a + (b - a) * t
 def bands(theme, first, second):
     """five heights, each from shadow to light, printed in two inks like a banknote"""
@@ -115,8 +120,22 @@ def paint(ids, W, H, project, lon, lat, z, theme, relief=1.0):
 zf = CACHE / "flags.zip"
 if not zf.exists(): zf.write_bytes(fetch(FLAGS))
 flagzip = zipfile.ZipFile(zf)
+COMMONS = CACHE / "commons"; COMMONS.mkdir(exist_ok=True)
+def flags_from_commons(names):
+    """flags from Wikimedia Commons, only those in the public domain. The others become empty files."""
+    names = [n for n in names if not (COMMONS / n).exists()]
+    if not names: return
+    q = urllib.parse.urlencode({"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|extmetadata", "titles": "|".join("File:" + n for n in names)})
+    for page in json.loads(fetch("https://commons.wikimedia.org/w/api.php?" + q))["query"]["pages"]:
+        i = page.get("imageinfo"); terms = i and i[0]["extmetadata"].get("LicenseShortName", {}).get("value", "?"); free = terms and (terms.startswith("Public domain") or terms == "CC0")
+        (COMMONS / page["title"][5:]).write_bytes(fetch(i[0]["url"]) if free else b""); print(page["title"], "|", terms, flush=True); time.sleep(5 * bool(free))
+flags_from_commons(sorted({f for f in CLUB["flags"].values() if f.endswith(".svg")}))
 def flag(code, h):
-    svg = flagzip.read(f"country-flags-main/svg/{code}.svg").decode("utf8"); im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=640)))).convert("RGBA")
+    svg = code.endswith(".svg") and (COMMONS / code).read_text("utf8")
+    if svg == "": code = next(q["of"] for q in club if CLUB["flags"].get(q["id"]) == code)      # not free to use: the flag of its country
+    svg = svg or flagzip.read(f"country-flags-main/svg/{code}.svg").decode("utf8"); root = re.search(r"<svg\b[^>]*>", svg)[0]
+    if "viewBox" in root: svg = svg.replace(root, re.sub(r'\s(width|height)="[^"]*"', "", root), 1)       # sizes in millimetres trip the renderer
+    im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=640)))).convert("RGBA")
     return im.resize((max(8, round(h * im.width / im.height)), h), Image.BOX)
 
 def save(a, name, colours): Image.fromarray(a).quantize(colours, method=Image.MEDIANCUT, dither=Image.Dither.NONE).save(OUT / name, optimize=True)
@@ -125,17 +144,17 @@ def portrait(p, theme):
     W, H = 176, 112; w, s, e, n = p["box"]; my = lambda v: float(merc(np.array(v, float)))
     cx, cy = (w + e) / 2, (my(s) + my(n)) / 2; k = max((e - w) / 360 / (W - 26), (my(s) - my(n)) / (H - 22))      # world widths per pixel
     k = max(k, 1 / (256 * 2 ** 17))
-    if p['id'] == 'aq': cy = my(-84.5) - H / 2 * k
+    if s == -84: cy = my(-84.5) - H / 2 * k
     lon = (cx + (np.arange(W) + .5 - W / 2) * k * 360); Y = cy + (np.arange(H) + .5 - H / 2) * k; lat = np.degrees(np.arctan(np.sinh(math.pi * (1 - 2 * Y))))
     proj = lambda x, y: ((x - cx) / 360 / k + W / 2, (merc(y) - cy) / k + H / 2)
     z = int(np.clip(math.ceil(math.log2(1 / (256 * k))), 0, 14)); a, mine = paint([p["id"]], W, H, proj, lon, lat, z, theme)
-    f = flag(p["id"], 24); fw, fh = f.size; ink = hexes(PAPER[theme][1])[0].astype(np.uint8); best = None
+    f = flag(CLUB["flags"].get(p["id"]) or p.get("of") or p["id"], 24); name = p.get("art", p["id"]); fw, fh = f.size; ink = hexes(PAPER[theme][1])[0].astype(np.uint8); best = None
     for x, y in ((6, H - fh - 7), (W - fw - 7, H - fh - 7), (W - fw - 7, 6), (6, 6)):                                # the corner that hides least
         c = mine[y - 2:y + fh + 2, x - 2:x + fw + 2].sum()
         if best is None or c < best[0]: best = (c, x, y)
     _, x, y = best; im = Image.fromarray(a); d = ImageDraw.Draw(im); solid = np.asarray(f)[..., 3].min() > 200
     if solid: d.rectangle((x - 1, y - 1, x + fw + 1, y + fh + 1), fill=tuple(int(v) for v in ink)); d.rectangle((x - 1, y - 1, x + fw, y + fh), outline=tuple(int(v) for v in ink))
-    im.paste(f, (x, y), f); save(np.asarray(im), NAME[theme].format(p["id"]), 48); SPOTS[p["id"]] = [x - 1, y - 1, fw + 3, fh + 3]
+    im.paste(f, (x, y), f); save(np.asarray(im), NAME[theme].format(name), 48); SPOTS[name] = [x - 1, y - 1, fw + 3, fh + 3]
 
 def worn():
     """where a rubber stamp took no ink: specks, and paler patches with more of them. Used as a mask."""
@@ -177,12 +196,14 @@ def title_font(size):
     return ImageFont.truetype(str(f), size)
 
 spots = R / "data/flags.json"; SPOTS = json.loads(spots.read_text("utf8")) if spots.exists() else {}        # where the flag is in each picture: x, y, width, height. The site keeps its stamp off it.
-for i, p in enumerate(places):
+whole = SHAPES; pieces = outlines("club-shapes.json")
+for i, p in enumerate(places + [p for p in club if "art" in p or p["kind"] == "part"]):
+    SHAPES = whole if i < len(places) else pieces; name = p.get("art", p["id"])
     for t in ("day", "night"):
-        if p["id"] in ONLY or "all" in ONLY or (not ONLY and not (OUT / NAME[t].format(p["id"])).exists()): portrait(p, t)
+        if name in ONLY or "all" in ONLY or (not ONLY and (name not in SPOTS or not (OUT / NAME[t].format(name)).exists())): portrait(p, t)
     if len(tiles) > 400: tiles.clear()
     if i % 25 == 0: print(i, p["name"], flush=True)
-spots.write_text(json.dumps(dict(sorted(SPOTS.items())), separators=(",", ":")), "utf8")
+SHAPES = whole; spots.write_text(json.dumps(dict(sorted(SPOTS.items())), separators=(",", ":")), "utf8")
 if ONLY & {"paper", "all"} or not (OUT / "worn.png").exists(): worn()
 for t in ("day", "night"):
     if ONLY & {"paper", "all"} or (not ONLY and not (OUT / f"paper-{t}.png").exists()): guilloche(t)

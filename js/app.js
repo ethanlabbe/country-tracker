@@ -19,27 +19,49 @@ const editing = location.hash === '#edit';
 let cfg, places, lists, published, shapes, locator, cur, map, sel = null, view = 'map', cameFrom = null;
 const byId = new Map(), placeOrder = new Map();
 
+// ---- the Travelers' Century Club list ------------------------------------------
+// With "Territories" on, the big lists are the club's 330 places. 237 of them are places the site has anyway. The other 93 are parts:
+// Hawaii, Sicily, each of the emirates. A country with parts is then only what is left of it, and eight of them are nothing but parts.
+let club, clubMap, clubLoad;
+const clubById = new Map(), clubOrder = new Map(), partsOf = new Map();
+const isPart = (id) => byId.get(id)?.kind === 'part', clubOf = (id) => clubById.get(id) ?? byId.get(id);
+/** a place as the open list sees it */
+const look = (id) => (cur?.fine ? clubOf(id) : byId.get(id)), rank = (id) => (cur.fine ? clubOrder : placeOrder).get(id);
+function readClub(c) {
+  club = c; for (const p of c.places) { clubById.set(p.id, p); if (p.kind === 'part') { byId.set(p.id, p); if (p.of) partsOf.set(p.of, [...(partsOf.get(p.of) ?? []), p.id]); } }
+  c.ids.forEach((id, i) => clubOrder.set(id, i)); for (const id of c.split) clubOrder.set(id, Math.min(...partsOf.get(id).map((i) => clubOrder.get(i))) - 0.5);
+}
+/** the club's outlines are a file of their own, fetched the first time they are needed */
+const loadClubMap = () => (clubLoad ??= getJson('data/club-shapes.json').then((raw) => { const s = unpack(raw); return (clubMap = { shapes: s, locator: new Locator(s.polys) }); }).catch((e) => { clubLoad = null; toast('The outlines of the territories could not be loaded. Check your connection.'); throw e; }));
+/** The date of a visit, '' when it has none, undefined when you have not been. Where a country counts as one, a visit to any part of it is a visit to the country. */
+function dateOf(v, id, apart) {
+  if (apart || v[id]) return v[id]; const got = (partsOf.get(id) ?? []).filter((i) => i in v).map((i) => v[i]);
+  return got.length ? got.filter(Boolean).sort()[0] ?? '' : v[id];
+}
+
 // ---- lists and visits ------------------------------------------------------
-// You have been to a country or you have not, so a visit is stored once and shows on every list.
+// You have been to a place or you have not, so a visit is stored once and shows on every list.
 const AUTO = { been: 'Countries visited', todo: 'Countries to visit' };
 const visits = () => cur.visits ?? store.data.visits;
 /** someone else's ticks: a shared link, or the ones the site owner published */
 const foreign = () => !!cur.visits;
 const isOwn = () => cur.kind === 'own';
 
-/** a country list with its territories, in the usual order. Only "Every Country" and the continents have any: clubs, size lists and your own lists are exact. */
-const takesMore = (l) => l.id === 'world' || l.group === 'By continent';
-const withMore = (l) => { if (!takesMore(l)) return l.ids; const has = new Set(l.ids); return places.filter((p) => has.has(p.id) || (p.kind === 'territory' && (l.id === 'world' || p.continent === l.name))).map((p) => p.id); };
-const idsOf = (l) => (store.data.territories ? withMore(l) : l.ids);
+/** Only "Every Country", the territories and the continents follow the club: country groups, size lists and your own lists are exact. */
+const takesMore = (l) => l.id === 'world' || l.id === 'territories' || l.group === 'By continent';
+const clubIds = (l) => club.ids.filter((i) => l.id === 'world' || (l.id === 'territories' ? clubOf(i).kind !== 'country' : clubOf(i).continent === l.name));
+const idsOf = (l) => (store.data.territories && takesMore(l) ? clubIds(l) : l.ids);
 
+/** fine: whether the parts of countries stand on their own here */
 function listOf(id) {
-  if (AUTO[id]) return { id, kind: 'auto', name: AUTO[id], get ids() { const v = store.data.visits; return id === 'been' ? places.filter((p) => p.id in v).map((p) => p.id) : idsOf(lists[0]).filter((i) => !(i in v)); } };
-  if (id === 'owner' && Object.keys(published.done).length) return { id, kind: 'owner', name: "Site owner's countries", visits: published.done, ids: [...new Set([...idsOf(lists[0]), ...Object.keys(published.done)])] };
-  const own = store.data.lists.find((l) => l.id === id); if (own) return { ...own, kind: 'own', raw: own };
-  const l = lists.find((x) => x.id === id) ?? lists[0]; return { ...l, kind: 'preset', ids: idsOf(l) };
+  const on = !!store.data.territories, been = (v, i) => dateOf(v, i, on) !== undefined;
+  if (AUTO[id]) return { id, kind: 'auto', name: AUTO[id], fine: on, get ids() { const v = store.data.visits; return id === 'been' ? (on ? club.ids : places.map((p) => p.id)).filter((i) => been(v, i)) : idsOf(lists[0]).filter((i) => !been(v, i)); } };
+  if (id === 'owner' && Object.keys(published.done).length) return { id, kind: 'owner', name: "Site owner's countries", visits: published.done, fine: on, ids: on ? club.ids : places.filter((p) => p.kind === 'country' || been(published.done, p.id)).map((p) => p.id) };
+  const own = store.data.lists.find((l) => l.id === id); if (own) return { ...own, kind: 'own', raw: own, fine: own.ids.some(isPart) };
+  const l = lists.find((x) => x.id === id) ?? lists[0]; return { ...l, kind: 'preset', ids: idsOf(l), fine: on && takesMore(l) };
 }
 /** the open list, as rows to draw */
-const rows = () => { const v = visits(); return cur.ids.map((id) => ({ ...byId.get(id), done: id in v, date: v[id] || '', note: foreign() ? '' : store.data.notes[id] ?? '' })); };
+const rows = () => { const v = visits(); return cur.ids.map((id) => { const d = dateOf(v, id, cur.fine); return { ...look(id), done: d !== undefined, date: d || '', note: foreign() ? '' : store.data.notes[id] ?? '' }; }); };
 const row = (id) => rows().find((p) => p.id === id);
 
 function openList(id, { fit = true } = {}) {
@@ -58,20 +80,20 @@ function canEdit(then) {
   dialog(`<h2>These are not your ticks</h2><p>You are looking at ${cur.kind === 'owner' ? "the site owner's countries" : 'a list someone shared'}. Open your own to change it.</p><div class="acts"><button type="button" class="hot" data-a="go">Open my countries</button></div>`, { go: () => { closeDialog(); openList('world'); } });
 }
 const setDone = (id, done) => canEdit(() => {
-  const was = snapshot(), p = byId.get(id), v = store.data.visits; if (done) v[id] ??= ''; else delete v[id];
+  const was = snapshot(), p = look(id), v = store.data.visits; if (done) v[id] ??= ''; else for (const i of [id, ...(cur.fine ? [] : partsOf.get(id) ?? [])]) delete v[i];
   persist(); fresh = done ? id : null; refresh(); fresh = null;      // a new stamp comes down with a thump, once
   if (!done) toast(`${p.name} is no longer ticked.`, 'Undo', () => restore(was));
   else if (cur.id === 'todo') toast(`${p.name} moved to "${AUTO.been}".`, 'Undo', () => restore(was));
   else toast(`${p.name} visited. ${rows().filter((x) => x.done).length} of ${cur.ids.length}.`);
 });
 /** adds visits without ever replacing a date that is already there. Answers the ids that changed. */
-function addVisits(found) {
-  const v = store.data.visits; return found.filter(({ id, date }) => { if (id in v && (v[id] || !date)) return false; v[id] = date || ''; return true; }).map((f) => f.id);
+function addVisits(found, apart = store.data.territories) {
+  const v = store.data.visits; return found.filter(({ id, date }) => { const had = dateOf(v, id, apart); if (had !== undefined && (had || !date)) return false; v[id] = date || ''; return true; }).map((f) => f.id);
 }
 
 // ---- drawing the page ------------------------------------------------------------
 const artSrc = (id) => `assets/art/${id}${theme() === 'night' ? '-night' : ''}.png`;
-const artTag = (p) => `<img class="art${p.done ? '' : ' sketch'}" data-art="${p.id}" alt="" width="176" height="112" loading="lazy" src="${artSrc(p.id)}">`;
+const artTag = (p) => `<img class="art${p.done ? '' : ' sketch'}" data-art="${p.art ?? p.id}" alt="" width="176" height="112" loading="lazy" src="${artSrc(p.art ?? p.id)}">`;
 /** picks the ink: every continent stamps in its own colour (the --ink-... colours in style.css) */
 const ink = (continent) => ` data-ink="${slug(continent)}"`;
 /** The stamp on a visited country: a ticket, a round one, an oval or a hexagon. Shape and tilt come from its code, so a country always has the same one. Drawn around 0,0 in pixels of the picture, at most 92 x 74. */
@@ -83,30 +105,30 @@ const CUT = [
   { edge: 'M-46 0l16-28h60l16 28l-16 28h-60z', art: (p, t) => `<path d="M-41.500 0l14-24.500h55l14 24.500l-14 24.500h-55z" class="line"/>${t(p.code, -8, -12, 13)}${PLANE(3, -20.5)}<path d="M-41.500 0l5-9h73l5 9l-5 9h-73z"/>${t('Visited', 0, 6.500, 22, 'out')}${t(p.when, 0, 20, 12)}` },
 ];
 let fresh = null, spots = {};
-const code3 = (p) => p.aliases.findLast((a) => /^[A-Z]{3}$/.test(a)) ?? p.id.toUpperCase();
+const code3 = (p) => p.code ?? p.aliases.findLast((a) => /^[A-Z]{3}$/.test(a)) ?? p.id.toUpperCase();
 function stampTag(p, right) {
   if (!p.done) return ''; const k = p.id.charCodeAt(0) * 7 + p.id.charCodeAt(1), { edge, art } = CUT[k % 4], t = (s, x, y, size, cls = '') => `<text x="${x}" y="${y}" font-size="${size}" class="${cls}">${esc(s)}</text>`;
   return `<span class="stamp${right ? ' right' : ''}${p.id === fresh ? ' fresh' : ''}" style="--tilt:${(k % 19) - 9}deg"><span class="sr">Visited</span><svg viewBox="-48 -40 96 80" aria-hidden="true"><path class="edge" d="${edge}"/>${art({ id: p.id, continent: p.continent, code: code3(p), when: niceDate(p.date) || '* * *' }, t)}</svg></span>`;
 }
 /** the picture with its stamp, which goes on the side where the flag is not (data/flags.json knows) */
-const picTag = (p, more = '') => { const [x, y] = spots[p.id] ?? [0, 99]; return `<span class="pic${y < 56 ? ' high' : ''}${y < 56 && x > 88 ? ' corner' : ''}">${artTag(p)}${stampTag(p, x < 88)}${more}</span>`; };
+const picTag = (p, more = '') => { const [x, y] = spots[p.art ?? p.id] ?? [0, 99]; return `<span class="pic${y < 56 ? ' high' : ''}${y < 56 && x > 88 ? ' corner' : ''}">${artTag(p)}${stampTag(p, x < 88)}${more}</span>`; };
 /** the two lines of machine-readable text at the foot of a passport page */
 const mrz = (p) => { const t = (s) => norm(s).toUpperCase().replace(/ /g, '<'), line = (s) => esc(s.padEnd(36, '<').slice(0, 36)); return `<p class="mrz" aria-hidden="true">${line(`P<${code3(p)}${t(p.name)}<<${t(p.capital)}`)}<br>${line(`${p.id.toUpperCase()}${String(Math.round(p.area)).padStart(8, '0')}<${p.done ? `VISITED<${p.date.replace(/-/g, '')}` : ''}`)}</p>`; };
 const facts = (p) => [p.capital, p.done && p.date && niceDate(p.date)].filter(Boolean).join(' · ') || p.region;
-const people = (p) => (p.pop >= 1e9 ? `${(p.pop / 1e9).toFixed(2)} billion` : p.pop >= 1e6 ? `${(p.pop / 1e6).toFixed(p.pop < 1e7 ? 1 : 0)} million` : num(p.pop));
+const people = (p) => (p.pop === undefined ? 'an unknown number of' : p.pop >= 1e9 ? `${(p.pop / 1e9).toFixed(2)} billion` : p.pop >= 1e6 ? `${(p.pop / 1e6).toFixed(p.pop < 1e7 ? 1 : 0)} million` : num(p.pop));
 /** what a country is being sorted by, when that is a number */
-const extra = (p, sort) => ({ size: `${num(p.area)} km²`, pop: `${people(p)} people` }[sort]);
+const extra = (p, sort) => ({ size: `${num(p.area)} km²`, pop: p.pop === undefined ? 'people not counted' : `${people(p)} people` }[sort]);
 
 // A list on several continents is grouped by continent, then region. Any other list is grouped by region.
-const worldwide = () => new Set(cur.ids.map((i) => byId.get(i).continent)).size > 1;
+const worldwide = () => new Set(cur.ids.map((i) => look(i).continent)).size > 1;
 // The +/- on a header folds its countries away, the name zooms the map to them. Folds are remembered per list in this browser.
 const foldsOf = (p, world = worldwide()) => (world ? [p.continent, `${p.continent}|${p.region}`] : [p.region]).map((k) => `${cur.id}/${k}`);
 const setFolds = (f) => { store.data.folds = [...f]; store.save(); };
 
 function shown() {
   const q = norm($('q').value), f = $('show').value, s = $('sort').value;
-  const out = rows().filter((p) => (f === 'all' || (f === 'done') === p.done) && (!q || [p.name, p.region, p.continent, p.capital, ...p.aliases].some((t) => ` ${norm(t)}`.includes(q.length < 3 ? ` ${q}` : q))));
-  const by = { area: (a, b) => placeOrder.get(a.id) - placeOrder.get(b.id), size: (a, b) => b.area - a.area, pop: (a, b) => b.pop - a.pop, name: (a, b) => a.name.localeCompare(b.name), date: (a, b) => (b.date || '').localeCompare(a.date || '') || b.done - a.done };
+  const out = rows().filter((p) => (f === 'all' || (f === 'done') === p.done) && (!q || [p.name, p.region, p.continent, p.capital, ...p.aliases, p.of && byId.get(p.of).name].some((t) => ` ${norm(t)}`.includes(q.length < 3 ? ` ${q}` : q))));
+  const by = { area: (a, b) => rank(a.id) - rank(b.id), size: (a, b) => b.area - a.area, pop: (a, b) => (b.pop ?? -1) - (a.pop ?? -1), name: (a, b) => a.name.localeCompare(b.name), date: (a, b) => (b.date || '').localeCompare(a.date || '') || b.done - a.done };
   return out.sort(by[s]);
 }
 
@@ -139,7 +161,7 @@ function renderTally() {
   // every country is a building, as tall as the number of people in it (each step up is ten times more)
   const w = 380 / (n || 1), lo = 3, hi = Math.log10(1.5e9);
   $('skyline').innerHTML = `<svg viewBox="0 0 380 72" preserveAspectRatio="none" shape-rendering="crispEdges">${all.map((p, i) => {
-    const h = 8 + 56 * Math.max(0, Math.min(1, (Math.log10(Math.max(p.pop, 1)) - lo) / (hi - lo))), x = i * w, b = Math.min(Math.max(w * 0.86, 1.4), 40), y = 72 - h, k = p.id.charCodeAt(0) + p.id.charCodeAt(1), wide = b > 8;
+    const h = 8 + 56 * Math.max(0, Math.min(1, (Math.log10(Math.max(p.pop ?? 1, 1)) - lo) / (hi - lo))), x = i * w, b = Math.min(Math.max(w * 0.86, 1.4), 40), y = 72 - h, k = p.id.charCodeAt(0) + p.id.charCodeAt(1), wide = b > 8;
     const roof = !wide ? `V${y}h${b}` : [`V${y}h${b / 3}v-4h${b / 3}v4h${b / 3}`, `V${y}h${b}`, `V${y + 5}h${b / 4}v-5h${b / 2}v5h${b / 4}`][k % 3]; let lights = '';
     if (wide) for (let r = y + 10, q = 0; r < 66; r += 9, q++) for (const c of [0.2, 0.6]) if ((k + q * 7 + c * 10) % 3 > 0.9) lights += `M${(x + b * c).toFixed(1)} ${r.toFixed(1)}h${(b * 0.2).toFixed(1)}v4h-${(b * 0.2).toFixed(1)}z`;
     return `<g data-id="${p.id}"${ink(p.continent)} class="${p.done ? 'done' : ''}"><title>${esc(p.name)}, ${people(p)} people</title><path d="M${x.toFixed(1)} 72${roof}V72z"/>${lights && `<path class="light" d="${lights}"/>`}</g>`;
@@ -155,7 +177,7 @@ function renderWall() {
   // always grouped, by continent or by region like the list, and sorted inside each group. Folds are the gallery's own, so closing one here leaves the list alone.
   const sort = $('sort').value, world = worldwide(), all = rows(), folds = new Set(store.data.folds), finding = !!norm($('q').value), groups = new Map(), keyOf = (p) => `wall:${foldsOf(p, world)[0]}`;
   for (const p of shown()) { const k = keyOf(p); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
-  const first = (k) => Math.min(...groups.get(k).map((p) => placeOrder.get(p.id))), keys = [...groups.keys()].sort((a, b) => first(a) - first(b)), open = (k) => finding || !folds.has(k);
+  const first = (k) => Math.min(...groups.get(k).map((p) => rank(p.id))), keys = [...groups.keys()].sort((a, b) => first(a) - first(b)), open = (k) => finding || !folds.has(k);
   $('wall-sort').value = sort; $('wall-fold').textContent = keys.some(open) ? 'Close all' : 'Open all'; $('wall-fold').hidden = finding || !keys.length;
   const html = keys.map((k) => {
     const list = groups.get(k), here = all.filter((p) => keyOf(p) === k), name = world ? list[0].continent : list[0].region;
@@ -166,7 +188,7 @@ function renderWall() {
 
 function renderCard() {
   const p = sel && row(sel), el = $('card'); if (!p) { el.hidden = true; return; }
-  const list = [['Capital', p.capital], ['People', `${people(p)} (${p.popYear})`], ['Area', `${num(p.area)} km²`], ['Region', p.region], ['Languages', p.languages.join(', ')], ['Money', p.money]].filter(([, v]) => v);
+  const list = [['Capital', p.capital], ['People', p.pop !== undefined && `${people(p)} (${p.popAll ? 'whole country, ' : ''}${p.popYear})`], ['Area', `${num(p.area)} km²`], ['Region', p.region], ['Languages', p.languages.join(', ')], ['Money', p.money], ['Without territories', p.of && `counts as ${byId.get(p.of).name}`], ['Listed on their own', p.apart?.map((i) => byId.get(i).name).join(', ')]].filter(([, v]) => v);
   el.hidden = false; el.dataset.ink = slug(p.continent);
   el.innerHTML = `${picTag(p, '<button type="button" class="x" data-x aria-label="Close">X</button>')}<div class="card-in"><h2>${esc(p.name)}</h2>
     <dl class="facts">${list.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
@@ -185,6 +207,9 @@ function renderBanner() {
   } else if (editing && !foreign() && !sameVisits(store.data.visits, published.done)) {
     const sent = store.data.sent === JSON.stringify(store.data.visits);
     b.hidden = false; b.innerHTML = `<p>${sent ? 'Sent to GitHub. The public page updates about a minute after you submit the issue.' : 'Your ticks differ from the ones on the public page. Dates are published too, notes are not.'}</p><button type="button" class="${sent ? '' : 'hot'}" data-b="publish">${sent ? 'Send again' : 'Publish to the public page'}</button>${Object.keys(published.done).length ? '<button type="button" data-b="pull">Copy the public ticks here</button>' : ''}`;
+  } else if (!foreign() && cur.fine && !isOwn()) {          // ticked as one country, but this list only has its parts, and which ones is not for the site to guess
+    const v = store.data.visits, open = club.split.filter((i) => i in v && !partsOf.get(i).some((j) => j in v) && partsOf.get(i).some((j) => cur.ids.includes(j)) && !store.data.asked.includes(i)); if (!open.length) return;
+    b.hidden = false; b.innerHTML = `<p>This list splits up ${open.length === 1 ? 'a country' : 'some countries'} you ticked. Pick the parts you visited.</p>${open.map((i) => `<button type="button" data-b="split" data-id="${i}">${esc(byId.get(i).name)}</button>`).join('')}<button type="button" class="x" data-b="asked" aria-label="Close this message">X</button>`;
   }
 }
 
@@ -195,9 +220,9 @@ function renderLists() {
     + [...new Set(lists.map((l) => l.group))].map((g) => group(g, lists.filter((l) => l.group === g))).join('');
   $('lists').value = cur.id;
   const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
-  const about = { preset: `${cur.about}${cur.checked ? ` Checked ${niceDate(cur.checked)}.` : ''}${store.data.territories && takesMore(cur) ? ' Territories are included.' : ''}`, auto: cur.id === 'been' ? 'Every country and territory you ticked, on any list.' : `Every country${store.data.territories ? ' and territory' : ''} you have not ticked yet.`, owner: `Published ${niceDate(published.updated.slice(0, 10))}.`, shared: 'From a share link.', own: 'Your own list.' }[cur.kind];
+  const about = { preset: cur.fine ? `${cur.id === 'world' ? `The ${cur.ids.length} countries and territories` : cur.id === 'territories' ? 'The territories' : `The countries and territories in ${cur.name}`} on the list of the Travelers' Century Club, as of ${niceDate(club.asOf)}.` : `${cur.about}${cur.checked ? ` Checked ${niceDate(cur.checked)}.` : ''}`, auto: cur.id === 'been' ? 'Every country and territory you ticked, on any list.' : `Every country${store.data.territories ? ' and territory' : ''} you have not ticked yet.`, owner: `Published ${niceDate(published.updated.slice(0, 10))}.`, shared: 'From a share link.', own: 'Your own list.' }[cur.kind];
   $('foot').innerHTML = `${esc(about)} ${foreign() ? '' : 'Ticks count on every list and are saved only in this browser.'} <a href="#" data-f="csv">Download as CSV</a>${isOwn() ? ' · <a href="#" data-f="rename">Rename</a> · <a href="#" data-f="delete">Remove list</a>' : ''}<br>
-    Check ${link('https://travel.gc.ca/travelling/advisories', 'travel advice')} before you go. Outlines: ${link('https://www.naturalearthdata.com/', 'Natural Earth')}, a simplified view that takes no side in any dispute. Facts: ${link('https://github.com/mledoze/countries', 'mledoze/countries')}, ${link('https://data.worldbank.org/indicator/SP.POP.TOTL', 'World Bank')}. Relief: ${link('https://registry.opendata.aws/terrain-tiles/', 'Terrain Tiles')}. Mountains: ${link('https://ethanlabbe.github.io/mountain-tracker/', 'Summit Ledger')}.`;
+    Check ${link('https://travel.gc.ca/travelling/advisories', 'travel advice')} before you go. Outlines: ${link('https://www.naturalearthdata.com/', 'Natural Earth')}, a simplified view that takes no side in any dispute. Facts: ${link('https://github.com/mledoze/countries', 'mledoze/countries')}, ${link('https://data.worldbank.org/indicator/SP.POP.TOTL', 'World Bank')}${cur.fine ? `, ${link('https://www.wikidata.org/', 'Wikidata')}. Territories: ${link(club.source, "Travelers' Century Club")}, which has no part in this site` : ''}. Relief: ${link('https://registry.opendata.aws/terrain-tiles/', 'Terrain Tiles')}. Mountains: ${link('https://ethanlabbe.github.io/mountain-tracker/', 'Summit Ledger')}.`;
 }
 
 function refresh() {
@@ -205,13 +230,18 @@ function refresh() {
   if (cur.kind === 'auto' && map && cur.ids.join() !== map.places.map((p) => p.id).join()) { if (sel && !cur.ids.includes(sel)) { sel = null; map.select(null); } map.setPlaces(rows(), { fit: false }); }
   renderTally(); renderRows(); renderWall(); renderCard(); renderBanner(); map?.refresh(rows());
 }
-function renderAll(fit) { map?.setPlaces(rows(), { fit }); map?.select(sel, false); renderLists(); refresh(); }
+/** the outlines that go with the open list */
+function setOutlines() {
+  if (!map) return; if (!cur.fine) return map.setOutlines({ shapes, locator }); if (clubMap) return map.setOutlines(clubMap);
+  loadClubMap().then(() => { if (cur.fine) map.setOutlines(clubMap); }, () => {});
+}
+function renderAll(fit) { setOutlines(); map?.setPlaces(rows(), { fit }); map?.select(sel, false); renderLists(); refresh(); }
 
 function select(id, fly = true) {
   // on a phone the map covers the list: closing the card goes back to where you tapped the country
   const back = !id && phone.matches && view === 'map' ? cameFrom : null; if (id && view !== 'map') { const was = view; setView('map'); cameFrom = was; }
   sel = id; let on;
-  if (id) { const folds = new Set(store.data.folds), n = folds.size; foldsOf(byId.get(id)).forEach((k) => folds.delete(k)); if (folds.size < n) { setFolds(folds); renderRows(); } }   // picked on the map: open its group
+  if (id) { const folds = new Set(store.data.folds), n = folds.size; foldsOf(look(id)).forEach((k) => folds.delete(k)); if (folds.size < n) { setFolds(folds); renderRows(); } }   // picked on the map: open its group
   document.querySelectorAll('.row').forEach((r) => { r.classList.toggle('on', r.dataset.id === id); if (r.dataset.id === id) on = r; });
   if (on && !phone.matches) on.scrollIntoView({ block: 'nearest' });
   renderCard(); map?.select(id, fly && !!id); if (back) setView(back);
@@ -219,9 +249,14 @@ function select(id, fly = true) {
 /** a country picked on the map, which may not be on the open list */
 function pick(id) {
   if (cur.ids.includes(id)) return select(id);
-  const p = byId.get(id); if (!p) return;
-  toast(`${p.name} is not on this list.`, 'Show it', () => { openList(p.kind === 'country' || store.data.territories ? 'world' : 'territories', { fit: false }); select(id); });
+  const p = look(id); if (!p) return;
+  toast(`${p.name} is not on this list.`, 'Show it', () => {
+    openList(p.kind === 'territory' && !store.data.territories ? 'territories' : 'world', { fit: false });
+    if (cur.ids.includes(id)) select(id); else if (cur.ids.includes(p.of)) select(p.of); else showParts(id);
+  });
 }
+/** a country this list only has in parts: look them up in the list */
+function showParts(id) { $('q').value = byId.get(id).name; $('show').value = 'all'; renderRows(); renderWall(); if (phone.matches && view === 'map') setView('list'); map?.fit(rows().filter((p) => p.of === id), 1300); }
 /** map, list or wall. The list tab only exists on phones: on a wide screen the list is always beside the map or the gallery. */
 function setView(v) {
   view = v; cameFrom = null; document.querySelector('.sheet').dataset.view = v; $('wall').hidden = v !== 'wall';
@@ -269,7 +304,7 @@ function importDialog(into = isOwn() ? 'cur' : 'none') {
     go: () => {
       let got; try { got = parseList($('txt').value); } catch { return toast('That JSON could not be read. Check it, or use CSV.'); }
       if (!got.length) return toast('Type or upload at least one country first.');
-      const find = matcher(places); reviewImport(got.map((r) => ({ ...r, hit: find(r.name) })), $('assume').value === 'done', $('into').value, $('txt').dataset.name);
+      const find = matcher(named()); reviewImport(got.map((r) => ({ ...r, hit: find(r.name) })), $('assume').value === 'done', $('into').value, $('txt').dataset.name);
     },
   }, () => { dropzone($('drop'), takeFiles); $('into').value = into; folderBox(); });
 }
@@ -288,8 +323,15 @@ async function takeFiles(files) {
   box.value = text; box.dataset.name = f.name.replace(/\.\w+$/, ''); box.focus(); toast(`${f.name} loaded. Check it, then find the countries.`);
 }
 
+/** The places a typed name can mean. "Sicily" is Italy, or a place of its own with the territories on. */
+function named() {
+  const names = (i) => { const p = byId.get(i); return [p.name, ...p.aliases]; };
+  if (!store.data.territories) return places.map((p) => (partsOf.has(p.id) ? { ...p, aliases: [...p.aliases, ...partsOf.get(p.id).flatMap(names)] } : p));
+  const taken = new Set([...byId.keys()].filter(isPart).flatMap(names).map(norm));
+  return [...club.ids, ...club.split].map(clubOf).map((p) => (p.kind === 'part' ? p : { ...p, aliases: p.aliases.filter((a) => !taken.has(norm(a))) }));
+}
 function reviewImport(found, assume, into, name = 'My countries') {
-  const miss = found.filter((f) => !f.hit).length, guess = found.some((f) => f.hit?.guess), options = [...places].sort((a, b) => a.name.localeCompare(b.name)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  const miss = found.filter((f) => !f.hit).length, guess = found.some((f) => f.hit?.guess), options = named().sort((a, b) => a.name.localeCompare(b.name)).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
   dialog(`<h2>${many(found.length, 'line', 'lines')} read</h2><p>${miss ? `${many(miss, 'name was', 'names were')} not recognised. Pick the country, or leave it out.` : 'All of them were recognised.'}${guess ? ' Check the guesses: the spelling was off.' : ''}</p>
     ${into === 'new' ? `<label class="field">List name<input type="text" id="lname" maxlength="60" value="${esc(name)}"></label>` : ''}
     <div class="found">${found.map((f, i) => `<div><input type="checkbox"${f.hit ? ' checked' : ''} data-i="${i}" aria-label="Add ${esc(f.name)}"><span>${f.hit ? esc(f.hit.place.name) : `<select data-fix="${i}" aria-label="Which country is ${esc(f.name)}?"><option value="">Which one?</option>${options}</select>`}${!f.hit || norm(f.name) !== norm(f.hit.place.name) ? `<br><small class="${f.hit && !f.hit.guess ? '' : 'bad'}">${f.hit?.guess ? 'guessed from' : 'you wrote'} "${esc(f.name)}"</small>` : ''}</span><small>${f.status ?? assume ? `visited${f.date ? ` ${esc(niceDate(f.date))}` : ''}` : 'to visit'}</small></div>`).join('')}</div>
@@ -306,7 +348,7 @@ function reviewImport(found, assume, into, name = 'My countries') {
       const idle = into === 'none' && keep.length > ticks.length ? ` ${keep.length - ticks.length} to visit left as ${keep.length - ticks.length === 1 ? 'it is' : 'they are'}.` : '';
       if (n) toast(`${many(n, 'visit', 'visits')} added.${idle}`, 'Undo', () => restore(was)); else toast(into === 'none' ? `Nothing new to tick.${idle}` : `${many(ids.length, 'country', 'countries')} added to the list.`);
     },
-  }, (d) => { d.onchange = (e) => { const i = e.target.dataset.fix; if (i === undefined) return; const p = byId.get(e.target.value); found[i].hit = p ? { place: p, guess: false } : null; d.querySelector(`[data-i="${i}"]`).checked = !!p; }; });
+  }, (d) => { d.onchange = (e) => { const i = e.target.dataset.fix; if (i === undefined) return; const p = (store.data.territories ? clubOf : (x) => byId.get(x))(e.target.value); found[i].hit = p ? { place: p, guess: false } : null; d.querySelector(`[data-i="${i}"]`).checked = !!p; }; });
 }
 
 // ---- photo sync: photos, tracks and Google Timeline in, visited countries out ---------------------------------
@@ -353,14 +395,22 @@ async function readFiles(files) {
   }
   p?.end(); reviewVisits(points, { read, blank, bad });
 }
-function reviewVisits(points, { read, blank, bad, folder }) {
-  const been = visitsIn(points.filter((p) => !p.plan), locator), ids = new Set(been.map((v) => v.id)), plans = visitsIn(points.filter((p) => p.plan), locator).filter((v) => !ids.has(v.id)).map((v) => ({ ...v, how: 'plan' }));
+// Argentina, Britain and Chile claim the same part of Antarctica, so a position there cannot tell which of the three it was
+const CLAIMS = ['qg', 'qb', 'qc'];
+/** Which places these points are in, on the club's map when the territories are on. Null when that map did not load. */
+async function placesAt(...sets) {
+  let l = locator; if (store.data.territories) try { l = (await loadClubMap()).locator; } catch { return null; }
+  return sets.map((points) => { const got = visitsIn(points, l), claim = got.find((v) => CLAIMS.includes(v.id)); return [...got.filter((v) => !CLAIMS.includes(v.id)), ...(claim ? CLAIMS.map((id) => ({ ...claim, id, how: 'claim' })) : [])]; });
+}
+async function reviewVisits(points, { read, blank, bad, folder }) {
+  const at = await placesAt(points.filter((p) => !p.plan), points.filter((p) => p.plan)); if (!at) return closeDialog();
+  const been = at[0], ids = new Set(been.map((v) => v.id)), known = (id) => dateOf(store.data.visits, id, store.data.territories) !== undefined, plans = at[1].filter((v) => !ids.has(v.id)).map((v) => ({ ...v, how: 'plan' }));
   const list = [...been, ...plans].filter((v) => byId.has(v.id));
   const skip = `${bad.length ? `<p class="warn">Could not read: ${esc(bad.slice(0, 5).join(', '))}${bad.length > 5 ? ` and ${bad.length - 5} more` : ''}.</p>` : ''}${blank ? `<p class="warn">${noPlace(blank, folder)}</p>` : ''}`;
   if (!list.length) return dialog(`<h2>No countries found</h2><p>${many(read, 'file', 'files')} with a location read.</p>${skip}<div class="acts"><button type="button" data-a="x">Close</button></div>`);
-  const why = (v) => ({ sure: '', border: `right at the border with ${byId.get(v.other)?.name ?? 'a neighbour'}`, flown: 'only flown over', plan: 'from a file with no times, maybe only a plan' }[v.how]), fresh = list.filter((v) => !(v.id in store.data.visits)).length;
+  const why = (v) => ({ sure: '', border: `right at the border with ${byId.get(v.other)?.name ?? 'a neighbour'}`, flown: 'only flown over', plan: 'from a file with no times, maybe only a plan', claim: 'three countries claim this land: pick the one whose base you visited' }[v.how]), fresh = list.filter((v) => !known(v.id)).length;
   dialog(`<h2>${many(list.length, 'country', 'countries')} found</h2><p>${fresh ? `${fresh} new.` : 'You already ticked all of them.'}${list.some((v) => v.how !== 'sure') ? ' Doubtful ones are listed last and start unticked.' : ''}</p>${skip}
-    <div class="found">${list.map((v, i) => `<div><input type="checkbox" data-i="${i}" id="v${i}"${v.how === 'sure' ? ' checked' : ''}><label for="v${i}">${esc(byId.get(v.id).name)}${why(v) ? `<br><small class="bad">${esc(why(v))}</small>` : ''}</label><small>${v.id in store.data.visits ? 'already ticked' : esc(niceDate(localDay(v.t)) || 'no date')}</small></div>`).join('')}</div>
+    <div class="found">${list.map((v, i) => `<div><input type="checkbox" data-i="${i}" id="v${i}"${v.how === 'sure' ? ' checked' : ''}><label for="v${i}">${esc(byId.get(v.id).name)}${why(v) ? `<br><small class="bad">${esc(why(v))}</small>` : ''}</label><small>${known(v.id) ? 'already ticked' : esc(niceDate(localDay(v.t)) || 'no date')}</small></div>`).join('')}</div>
     <div class="acts"><button type="button" class="hot" data-a="ok">Tick these off</button></div>`, {
     ok: () => {
       const was = snapshot(), n = addVisits([...$('dlg').querySelectorAll('[data-i]:checked')].map((c) => list[+c.dataset.i]).map((v) => ({ id: v.id, date: localDay(v.t) }))).length; closeDialog(); persist(); if (foreign()) openList('been'); else refresh();
@@ -385,15 +435,17 @@ async function scanFolder(dir, loud) {
   } };
   try { await walk(dir, 0, ''); if (!off()) await flush(); } catch { await keep(); p?.end(); if (me === scans && loud) { closeDialog(); toast('That folder could not be read. Link it again.'); } return; }
   p?.end(); if (off()) { await keep(); return; }
+  if (store.data.territories && points.length) try { await loadClubMap(); } catch { await keep(); return loud && closeDialog(); }       // without the map they would count as read and be lost
   await kv.set('seen', [...seen]); await kv.del('found');
   if (loud) { if (points.length || blank) return reviewVisits(points, { read, blank, bad: [], folder: true }); closeDialog(); return toast(`Nothing new in that folder.${bad ? ` ${bad} unreadable.` : ''}`); }   // you are watching: you get the last word
-  const was = snapshot(), got = addVisits(visitsIn(points, locator).filter((v) => v.how === 'sure' && byId.has(v.id) && !(v.id in store.data.visits)).map((v) => ({ id: v.id, date: localDay(v.t) }))).map((i) => byId.get(i).name);
+  const at = points.length ? await placesAt(points) : null; if (!at) return;
+  const was = snapshot(), got = addVisits(at[0].filter((v) => v.how === 'sure' && byId.has(v.id) && dateOf(store.data.visits, v.id, store.data.territories) === undefined).map((v) => ({ id: v.id, date: localDay(v.t) }))).map((i) => byId.get(i).name);
   if (got.length) { persist(); refresh(); toast(`Photo sync: ${got.slice(0, 3).join(', ')}${got.length > 3 ? ` and ${got.length - 3} more` : ''} ticked off.`, 'Undo', () => restore(was)); }
 }
 
 // ---- share and publish --------------------------------------------------------------------------
 async function shareDialog() {
-  const base = location.origin + location.pathname, from = cur.kind === 'preset' ? cur.id : cur.from, url = `${base}#s=${await packList({ name: cur.name, from: from && lists.find((l) => l.id === from).ids.length < cur.ids.length ? `${from}+` : from, ids: cur.ids, visits: visits() })}`, plain = `${base}#list=${cur.id}`;
+  const base = location.origin + location.pathname, from = cur.kind === 'preset' ? cur.id : cur.from, url = `${base}#s=${await packList({ name: cur.name, from: from && cur.fine ? `${from}+` : from, ids: cur.ids, visits: Object.fromEntries(rows().filter((p) => p.done).map((p) => [p.id, p.date])) })}`, plain = `${base}#list=${cur.id}`;
   dialog(`<h2>Share "${esc(cur.name)}"</h2><p>The link holds a snapshot: which countries are ticked, and when. Notes are left out. Send a new link after your next trip.</p>
     <label class="field">Link<input type="text" id="url" readonly value="${esc(url)}"></label>${cur.kind === 'preset' ? `<label class="field">Or the list without your ticks<input type="text" id="plain" readonly value="${esc(plain)}"></label>` : ''}<div class="acts"><button type="button" class="hot" data-a="copy">Copy link</button><button type="button" data-a="csv">Download as CSV</button></div>`, {
     copy: async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { $('url').select(); toast('Press Ctrl+C to copy.'); } }, csv: saveCsv,
@@ -425,8 +477,8 @@ function wire() {
   moreLabel();
   $('territories').onclick = () => {
     const on = store.data.territories = !store.data.territories; persist(); moreLabel(); if (cur.kind === 'shared') return toast(`Territories are ${on ? 'on' : 'off'} for your own lists.`);
-    const n = cur.ids.length; cur = listOf(cur.id); if (sel && !cur.ids.includes(sel)) sel = null; renderAll(!sel);
-    const d = Math.abs(cur.ids.length - n); toast(d ? `${many(d, 'territory', 'territories')} ${on ? 'added' : 'taken off'}. ${on ? '' : 'Your ticks are kept. '}${cur.ids.length} on this list.` : `Territories are ${on ? 'on' : 'off'}. This list stays the same, see Every Country or a continent.`);
+    const was = cur.ids.join(); cur = listOf(cur.id); if (sel && !cur.ids.includes(sel)) sel = null; renderAll(!sel);
+    toast(cur.ids.join() === was ? `Territories are ${on ? 'on' : 'off'}. This list stays the same, see Every Country or a continent.` : on ? `Now on the Travelers' Century Club list: ${many(cur.ids.length, 'place', 'places')} here.` : `Back to countries: ${cur.ids.length} here. Your ticks are kept.`);
   };
   for (const id of ['q', 'show', 'sort']) $(id).oninput = () => { renderRows(); renderWall(); };
   $('rows').onclick = (e) => {
@@ -440,7 +492,7 @@ function wire() {
     const zoom = e.target.closest('[data-zoom]')?.dataset.zoom;
     if (zoom) { const world = worldwide(), there = rows().filter((p) => foldsOf(p, world).includes(zoom)); if (sel) select(null); if (view !== 'map') setView('map'); return map?.fit(there, 1300); }
     const id = e.target.closest('.row')?.dataset.id; if (!id) return;
-    if (e.target.closest('.tick')) setDone(id, !(id in visits())); else if (e.target.closest('[data-open]')) select(id);
+    if (e.target.closest('.tick')) setDone(id, !row(id).done); else if (e.target.closest('[data-open]')) select(id);
   };
   $('skyline').onclick = (e) => { const id = e.target.closest('g')?.dataset.id; if (id) select(id); };
   $('wall-sort').innerHTML = $('sort').innerHTML; $('wall-sort').oninput = (e) => { $('sort').value = e.target.value; renderRows(); renderWall(); };
@@ -453,19 +505,21 @@ function wire() {
   };
   $('card').onclick = (e) => {
     if (!sel) return;
-    if (e.target.closest('[data-x]')) select(null); else if (e.target.closest('[data-done]')) setDone(sel, !(sel in store.data.visits));
-    else if (e.target.closest('[data-del]')) { const ids = cur.raw.ids, i = ids.indexOf(sel), id = sel; ids.splice(i, 1); persist(); sel = null; renderAll(false); toast(`${byId.get(id).name} removed from this list.`, 'Undo', () => { ids.splice(i, 0, id); persist(); renderAll(false); }); }
+    if (e.target.closest('[data-x]')) select(null); else if (e.target.closest('[data-done]')) setDone(sel, !row(sel).done);
+    else if (e.target.closest('[data-del]')) { const ids = cur.raw.ids, i = ids.indexOf(sel), id = sel; ids.splice(i, 1); persist(); sel = null; renderAll(false); toast(`${look(id).name} removed from this list.`, 'Undo', () => { ids.splice(i, 0, id); persist(); renderAll(false); }); }
   };
   $('card').onchange = (e) => {
     if (!sel) return;
-    if (e.target.matches('[data-date]')) { const v = cleanDate(e.target.value); if (e.target.value.trim() && !v) { e.target.value = store.data.visits[sel] ?? ''; return toast('Write the date as 2019, 2019-07 or 2019-07-14.'); } store.data.visits[sel] = v; persist(); refresh(); }
+    if (e.target.matches('[data-date]')) { const v = cleanDate(e.target.value); if (e.target.value.trim() && !v) { e.target.value = row(sel).date; return toast('Write the date as 2019, 2019-07 or 2019-07-14.'); } store.data.visits[sel] = v; persist(); refresh(); }
     if (e.target.matches('[data-note]')) { const t = e.target.value.slice(0, 2000); if (t) store.data.notes[sel] = t; else delete store.data.notes[sel]; persist(); }
   };
   $('banner').onclick = (e) => {
     const b = e.target.closest('[data-b]')?.dataset.b;
     if (b === 'hush') { cur.hush = true; renderBanner(); $('lists').focus(); }   // until the link is opened again
     if (b === 'save') newList(cur.name, [...cur.ids]);
-    if (b === 'merge') { const was = snapshot(), n = addVisits(Object.entries(cur.visits).map(([id, date]) => ({ id, date }))).length; persist(); openList(cur.from ?? 'been'); toast(`${many(n, 'visit', 'visits')} added to yours.`, 'Undo', () => restore(was)); }
+    if (b === 'merge') { const was = snapshot(), n = addVisits(Object.entries(cur.visits).map(([id, date]) => ({ id, date })), true).length; persist(); openList(cur.from ?? 'been'); toast(`${many(n, 'visit', 'visits')} added to yours.`, 'Undo', () => restore(was)); }
+    if (b === 'split') showParts(e.target.closest('[data-b]').dataset.id);
+    if (b === 'asked') { store.data.asked = club.split.filter((i) => i in store.data.visits); persist(); renderBanner(); }
     if (b === 'home') openList('world'); if (b === 'publish') publish();
     if (b === 'pull') { const was = snapshot(); store.data.visits = { ...published.done }; persist(); refresh(); toast('Your ticks now match the public page.', 'Undo', () => restore(was)); }
   };
@@ -483,9 +537,9 @@ async function openShared() {
   const direct = location.hash.match(/^#list=([a-z-]+)$/)?.[1]; if (direct && lists.some((l) => l.id === direct)) { openList(direct); return true; }
   if (!location.hash.startsWith('#s=')) return false;
   try {
-    const s = await unpackList(location.hash.slice(3)), from = lists.find((l) => l.id === s.list.replace(/\+$/, '')), ids = from ? (s.list.endsWith('+') ? withMore(from) : from.ids) :          // "world+" is sent with its territories, whatever the reader has set
- [...new Set(s.list.split(' ').filter((i) => byId.has(i)))];
-    cur = { id: 'shared', kind: 'shared', name: s.name.slice(0, 60), from: from?.id, ids, visits: Object.fromEntries(Object.entries(s.visits).filter(([i]) => byId.has(i)).map(([i, d]) => [i, cleanDate(d)])) };
+    const s = await unpackList(location.hash.slice(3)), from = lists.find((l) => l.id === s.list.replace(/\+$/, '')), more = !!from && s.list.endsWith('+') && takesMore(from);          // "world+" is sent with its territories, whatever the reader has set
+    const ids = from ? (more ? clubIds(from) : from.ids) : [...new Set(s.list.split(' ').filter((i) => byId.has(i)))];
+    cur = { id: 'shared', kind: 'shared', name: s.name.slice(0, 60), from: from?.id, ids, fine: more || ids.some(isPart), visits: Object.fromEntries(Object.entries(s.visits).filter(([i]) => byId.has(i)).map(([i, d]) => [i, cleanDate(d)])) };
     store.data.folds = store.data.folds.filter((k) => !k.startsWith('shared/'));
     sel = null; $('card').hidden = true; renderAll(true); return true;
   } catch { toast('That share link is damaged. Ask for a new one.'); return false; }
@@ -493,16 +547,17 @@ async function openShared() {
 
 async function start() {
   store.load();
-  try { let raw; [cfg, places, lists, published, raw, spots] = await Promise.all(['config.json', 'data/places.json', 'data/lists.json', 'data/progress.json', 'data/shapes.json', 'data/flags.json'].map(getJson)); shapes = unpack(raw); }
+  let raw, extraPlaces;
+  try { [cfg, places, lists, published, raw, spots, extraPlaces] = await Promise.all(['config.json', 'data/places.json', 'data/lists.json', 'data/progress.json', 'data/shapes.json', 'data/flags.json', 'data/club.json'].map(getJson)); shapes = unpack(raw); }
   catch (e) { console.error(e); $('rows').innerHTML = '<div class="empty"><p>The country list could not be loaded. Check your connection and reload.</p></div>'; return; }
-  places.forEach((p, i) => { byId.set(p.id, p); placeOrder.set(p.id, i); }); locator = new Locator(shapes.polys);
+  places.forEach((p, i) => { byId.set(p.id, p); placeOrder.set(p.id, i); }); readClub(extraPlaces); locator = new Locator(shapes.polys);
   for (const l of store.data.lists) l.ids = l.ids.filter((i) => byId.has(i));
   wire(); setView('map'); cur = listOf(store.data.active);
   if (!(await openShared())) renderAll(false);
   const globe = store.data.globe ?? phone.matches; $('globe').setAttribute('aria-pressed', globe);      // a phone is too narrow for the flat world
   try {
     const { CountryMap } = await import('./map.js');
-    map = new CountryMap($('map'), { theme: theme(), globe, shapes, locator, onSelect: pick, onFail: () => { $('map-fail').hidden = false; } }); window.__map = map; map.setPlaces(rows());
+    map = new CountryMap($('map'), { theme: theme(), globe, shapes, locator, onSelect: pick, onFail: () => { $('map-fail').hidden = false; } }); window.__map = map; setOutlines(); map.setPlaces(rows());
   } catch (e) { console.error(e); map = null; $('map-fail').hidden = false; }
   const dir = 'showDirectoryPicker' in window ? await kv.get('folder') : null;
   if (dir) { if ((await dir.queryPermission({ mode: 'read' })) === 'granted') scanFolder(dir, false); else toast('Check your photo folder for new countries?', 'Check', async () => { if ((await dir.requestPermission({ mode: 'read' })) === 'granted') scanFolder(dir, true); }); }
