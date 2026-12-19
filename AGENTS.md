@@ -16,6 +16,7 @@ Decisions
 - The theme is a passport: day is security paper, night is the same paper under a UV lamp. Each continent has one ink, used for its stamps, ticks, headers and map colour. The inks are `--ink-...` in `style.css` (`map.js` reads them from there) and `INKS` in `tools/build_art.py`: change both, then draw `all`.
 - A visit is stored once per country and shows on every list. Summit Ledger copies a list per person instead: with countries that would only mean ticking France five times.
 - The list of countries is the 193 UN members, the observers Palestine and Vatican City, plus Kosovo and Taiwan. Everything else with its own ISO code and people living there is on "Territories and Other Places", with Antarctica.
+- The "Territories" switch (saved, off at first) adds them to "Every Country", "Countries to visit" and the continents. Clubs, size lists and own lists stay exact. A share link carries it as `world+`.
 - Borders are Natural Earth's ISO view, plus Kosovo. Disputed land that view leaves blank goes to whoever holds it in the default view. Western Sahara ends at 27 40 N. Vatican City is redrawn by hand, the source has it 100 m wide.
 - A date can be a year, a month or a day. Nobody remembers the day.
 - The site opens in Day, whatever the device is set to. Night is kept once someone picks it.

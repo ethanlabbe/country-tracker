@@ -27,11 +27,16 @@ const visits = () => cur.visits ?? store.data.visits;
 const foreign = () => !!cur.visits;
 const isOwn = () => cur.kind === 'own';
 
+/** a country list with its territories, in the usual order. Only "Every Country" and the continents have any: clubs, size lists and your own lists are exact. */
+const takesMore = (l) => l.id === 'world' || l.group === 'By continent';
+const withMore = (l) => { if (!takesMore(l)) return l.ids; const has = new Set(l.ids); return places.filter((p) => has.has(p.id) || (p.kind === 'territory' && (l.id === 'world' || p.continent === l.name))).map((p) => p.id); };
+const idsOf = (l) => (store.data.territories ? withMore(l) : l.ids);
+
 function listOf(id) {
-  if (AUTO[id]) return { id, kind: 'auto', name: AUTO[id], get ids() { const v = store.data.visits; return id === 'been' ? places.filter((p) => p.id in v).map((p) => p.id) : lists[0].ids.filter((i) => !(i in v)); } };
-  if (id === 'owner' && Object.keys(published.done).length) return { id, kind: 'owner', name: "Site owner's countries", visits: published.done, ids: [...new Set([...lists[0].ids, ...Object.keys(published.done)])] };
+  if (AUTO[id]) return { id, kind: 'auto', name: AUTO[id], get ids() { const v = store.data.visits; return id === 'been' ? places.filter((p) => p.id in v).map((p) => p.id) : idsOf(lists[0]).filter((i) => !(i in v)); } };
+  if (id === 'owner' && Object.keys(published.done).length) return { id, kind: 'owner', name: "Site owner's countries", visits: published.done, ids: [...new Set([...idsOf(lists[0]), ...Object.keys(published.done)])] };
   const own = store.data.lists.find((l) => l.id === id); if (own) return { ...own, kind: 'own', raw: own };
-  return { ...(lists.find((l) => l.id === id) ?? lists[0]), kind: 'preset' };
+  const l = lists.find((x) => x.id === id) ?? lists[0]; return { ...l, kind: 'preset', ids: idsOf(l) };
 }
 /** the open list, as rows to draw */
 const rows = () => { const v = visits(); return cur.ids.map((id) => ({ ...byId.get(id), done: id in v, date: v[id] || '', note: foreign() ? '' : store.data.notes[id] ?? '' })); };
@@ -190,7 +195,7 @@ function renderLists() {
     + [...new Set(lists.map((l) => l.group))].map((g) => group(g, lists.filter((l) => l.group === g))).join('');
   $('lists').value = cur.id;
   const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`;
-  const about = { preset: `${cur.about}${cur.checked ? ` Checked ${niceDate(cur.checked)}.` : ''}`, auto: cur.id === 'been' ? 'Every country and territory you ticked, on any list.' : 'Every country you have not ticked yet.', owner: `Published ${niceDate(published.updated.slice(0, 10))}.`, shared: 'From a share link.', own: 'Your own list.' }[cur.kind];
+  const about = { preset: `${cur.about}${cur.checked ? ` Checked ${niceDate(cur.checked)}.` : ''}${store.data.territories && takesMore(cur) ? ' Territories are included.' : ''}`, auto: cur.id === 'been' ? 'Every country and territory you ticked, on any list.' : `Every country${store.data.territories ? ' and territory' : ''} you have not ticked yet.`, owner: `Published ${niceDate(published.updated.slice(0, 10))}.`, shared: 'From a share link.', own: 'Your own list.' }[cur.kind];
   $('foot').innerHTML = `${esc(about)} ${foreign() ? '' : 'Ticks count on every list and are saved only in this browser.'} <a href="#" data-f="csv">Download as CSV</a>${isOwn() ? ' · <a href="#" data-f="rename">Rename</a> · <a href="#" data-f="delete">Remove list</a>' : ''}<br>
     Check ${link('https://travel.gc.ca/travelling/advisories', 'travel advice')} before you go. Outlines: ${link('https://www.naturalearthdata.com/', 'Natural Earth')}, a simplified view that takes no side in any dispute. Facts: ${link('https://github.com/mledoze/countries', 'mledoze/countries')}, ${link('https://data.worldbank.org/indicator/SP.POP.TOTL', 'World Bank')}. Relief: ${link('https://registry.opendata.aws/terrain-tiles/', 'Terrain Tiles')}. Mountains: ${link('https://ethanlabbe.github.io/mountain-tracker/', 'Summit Ledger')}.`;
 }
@@ -215,7 +220,7 @@ function select(id, fly = true) {
 function pick(id) {
   if (cur.ids.includes(id)) return select(id);
   const p = byId.get(id); if (!p) return;
-  toast(`${p.name} is not on this list.`, 'Show it', () => { openList(p.kind === 'country' ? 'world' : 'territories', { fit: false }); select(id); });
+  toast(`${p.name} is not on this list.`, 'Show it', () => { openList(p.kind === 'country' || store.data.territories ? 'world' : 'territories', { fit: false }); select(id); });
 }
 /** map, list or wall. The list tab only exists on phones: on a wide screen the list is always beside the map or the gallery. */
 function setView(v) {
@@ -388,7 +393,7 @@ async function scanFolder(dir, loud) {
 
 // ---- share and publish --------------------------------------------------------------------------
 async function shareDialog() {
-  const base = location.origin + location.pathname, from = cur.kind === 'preset' ? cur.id : cur.from, url = `${base}#s=${await packList({ name: cur.name, from, ids: cur.ids, visits: visits() })}`, plain = `${base}#list=${cur.id}`;
+  const base = location.origin + location.pathname, from = cur.kind === 'preset' ? cur.id : cur.from, url = `${base}#s=${await packList({ name: cur.name, from: from && lists.find((l) => l.id === from).ids.length < cur.ids.length ? `${from}+` : from, ids: cur.ids, visits: visits() })}`, plain = `${base}#list=${cur.id}`;
   dialog(`<h2>Share "${esc(cur.name)}"</h2><p>The link holds a snapshot: which countries are ticked, and when. Notes are left out. Send a new link after your next trip.</p>
     <label class="field">Link<input type="text" id="url" readonly value="${esc(url)}"></label>${cur.kind === 'preset' ? `<label class="field">Or the list without your ticks<input type="text" id="plain" readonly value="${esc(plain)}"></label>` : ''}<div class="acts"><button type="button" class="hot" data-a="copy">Copy link</button><button type="button" data-a="csv">Download as CSV</button></div>`, {
     copy: async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { $('url').select(); toast('Press Ctrl+C to copy.'); } }, csv: saveCsv,
@@ -404,6 +409,7 @@ function publish() {
 }
 
 // ---- events ----------------------------------------------------------------------------------------
+const moreLabel = () => { const b = $('territories'); b.textContent = `Territories: ${store.data.territories ? 'on' : 'off'}`; b.setAttribute('aria-pressed', !!store.data.territories); };
 function wire() {
   $('lists').onchange = (e) => { const v = e.target.value; if (v === '+') { e.target.value = cur.id; importDialog('new'); } else if (v !== 'shared') openList(v); };
   $('open-import').onclick = () => importDialog(); $('open-share').onclick = shareDialog;
@@ -416,6 +422,12 @@ function wire() {
   $('globe').onclick = (e) => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', on); store.data.globe = on; store.save(); map?.setGlobe(on); if (!sel) map?.fit(rows()); };
   const label = () => { $('theme').textContent = theme() === 'day' ? 'Night' : 'Day'; }; label();
   $('theme').onclick = () => { const t = theme() === 'day' ? 'night' : 'day'; document.documentElement.dataset.theme = t; store.data.theme = t; store.save(); label(); map?.setTheme(t); renderWall(); for (const i of document.querySelectorAll('[data-art]')) i.src = artSrc(i.dataset.art); };
+  moreLabel();
+  $('territories').onclick = () => {
+    const on = store.data.territories = !store.data.territories; persist(); moreLabel(); if (cur.kind === 'shared') return toast(`Territories are ${on ? 'on' : 'off'} for your own lists.`);
+    const n = cur.ids.length; cur = listOf(cur.id); if (sel && !cur.ids.includes(sel)) sel = null; renderAll(!sel);
+    const d = Math.abs(cur.ids.length - n); toast(d ? `${many(d, 'territory', 'territories')} ${on ? 'added' : 'taken off'}. ${on ? '' : 'Your ticks are kept. '}${cur.ids.length} on this list.` : `Territories are ${on ? 'on' : 'off'}. This list stays the same, see Every Country or a continent.`);
+  };
   for (const id of ['q', 'show', 'sort']) $(id).oninput = () => { renderRows(); renderWall(); };
   $('rows').onclick = (e) => {
     if (e.target.closest('[data-clear]')) { $('q').value = ''; $('show').value = 'all'; renderRows(); return renderWall(); }
@@ -464,14 +476,15 @@ function wire() {
   };
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || $('dlg').open) return; if ($('tools').classList.contains('open')) { menu(false); $('menu').focus(); } else if (sel) select(null); });
   window.addEventListener('hashchange', openShared);
-  window.addEventListener('storage', (e) => { if (e.key !== 'country-ledger.v1') return; store.load(); if (!foreign()) { cur = listOf(cur.id); if (sel && !cur.ids.includes(sel)) sel = null; renderAll(false); } });   // ticked in another tab
+  window.addEventListener('storage', (e) => { if (e.key !== 'country-ledger.v1') return; store.load(); moreLabel(); if (!foreign()) { cur = listOf(cur.id); if (sel && !cur.ids.includes(sel)) sel = null; renderAll(false); } });   // ticked in another tab
 }
 
 async function openShared() {
   const direct = location.hash.match(/^#list=([a-z-]+)$/)?.[1]; if (direct && lists.some((l) => l.id === direct)) { openList(direct); return true; }
   if (!location.hash.startsWith('#s=')) return false;
   try {
-    const s = await unpackList(location.hash.slice(3)), from = lists.find((l) => l.id === s.list), ids = from ? from.ids : [...new Set(s.list.split(' ').filter((i) => byId.has(i)))];
+    const s = await unpackList(location.hash.slice(3)), from = lists.find((l) => l.id === s.list.replace(/\+$/, '')), ids = from ? (s.list.endsWith('+') ? withMore(from) : from.ids) :          // "world+" is sent with its territories, whatever the reader has set
+ [...new Set(s.list.split(' ').filter((i) => byId.has(i)))];
     cur = { id: 'shared', kind: 'shared', name: s.name.slice(0, 60), from: from?.id, ids, visits: Object.fromEntries(Object.entries(s.visits).filter(([i]) => byId.has(i)).map(([i, d]) => [i, cleanDate(d)])) };
     store.data.folds = store.data.folds.filter((k) => !k.startsWith('shared/'));
     sel = null; $('card').hidden = true; renderAll(true); return true;

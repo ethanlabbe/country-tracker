@@ -135,6 +135,16 @@ with sync_playwright() as p:
     h.click("[data-b=merge]"); ok(done(h) == n and len(state(h)["visits"]) == n and h.locator("#banner").is_hidden(), "or takes them over on their own phone"); h.context.close()
     h = page("#list=schengen"); ok(h.locator(".row").count() == 29, "a link to a plain list"); h.goto(URL + "#s=broken"); h.wait_for_timeout(500); ok("damaged" in h.locator("#toast").inner_text(), "a damaged link says so"); h.context.close()
 
+    # territories on top of the countries
+    h = page(state=trip); ready(h); count = lambda: (h.locator(".row").count(), h.locator(".pin").count(), int(h.locator("#n-all").inner_text())); ok(h.locator("#territories").inner_text() == "Territories: off" and count() == (197,) * 3, "territories start off")
+    h.click("#territories"); ready(h); ok(count() == (245,) * 3 and "48 territories added" in h.locator("#toast").inner_text(), "the switch adds all 48"); heads = h.locator(".area:not(.range) .go span:first-child").all_inner_texts(); ok(len(heads) == len(set(heads)) == 7, f"each continent still has one header {heads}"); h.screenshot(path=f"{OUT}/territories.png")
+    h.locator(".row[data-id=gl] .tick").click(); h.reload(); h.wait_for_selector(".row"); ready(h); ok(count() == (245,) * 3 and done(h) == 15 and h.locator("#territories").inner_text() == "Territories: on", "and is remembered when you come back")
+    more = {}
+    for l in lists: h.select_option("#lists", l["id"]); more[l["id"]] = h.locator(".row").count() - len(l["ids"])
+    ok({k: v for k, v in more.items() if v} == {"world": 48, "africa": 4, "asia": 2, "europe": 7, "north-america": 18, "south-america": 2, "oceania": 13}, f"only Every Country and the continents grow {more}"); h.select_option("#lists", "todo"); ok(h.locator(".row").count() == 230, "countries to visit counts them too")
+    h.select_option("#lists", "world"); h.click("#open-share"); u = h.input_value("#url"); h.click("#dlg .x"); k = page("#" + u.split("#")[1]); ok(done(k) == 15 and k.locator(".row").count() == 245, "a share link brings the territories along"); k.context.close()
+    h.click("#territories"); ok(count() == (197,) * 3 and done(h) == 14 and "gl" in state(h)["visits"], "off again takes them away and keeps the ticks"); h.context.close()
+
     # publishing and the owner's public map
     h = page("#edit", state=trip); h.evaluate("window.open=(u)=>{window.__u=u}"); h.click("[data-b=publish]"); u = urllib.parse.parse_qs(urllib.parse.urlparse(h.evaluate("window.__u")).query); ok(u["title"] == ["[progress] 14 visited"] and "jp 2019-07" in u["body"][0] and "Sent to GitHub" in h.locator("#banner").inner_text(), "publish writes an issue")
     open(f"{OUT}/issue.txt", "w", encoding="utf8").write(u["body"][0]); h.context.close()
@@ -145,7 +155,7 @@ with sync_playwright() as p:
     m.goto(URL); m.wait_for_selector(".pin", state="attached"); ready(m); seen = lambda s: m.locator(s).is_visible(); m.screenshot(path=f"{OUT}/m-map.png")
     ok(seen("#map") and not seen("#ledger") and not seen("#open-import") and m.get_attribute("#globe", "aria-pressed") == "true", "phone opens on the globe, with the tools tucked away")
     ok(m.evaluate("document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight"), "the page itself does not scroll")
-    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-share", "theme")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
+    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-share", "territories", "theme")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
     m.click("#view-list"); ok(seen("#ledger") and not seen("#map"), "list tab"); m.screenshot(path=f"{OUT}/m-list.png"); m.evaluate("document.querySelector('#ledger').scrollTop=2400"); m.wait_for_timeout(300); at = m.evaluate("document.querySelector('#ledger').scrollTop")
     m.locator(".row[data-id=ma] [data-open]").click(); ready(m); ok(seen("#card") and seen("#map"), "tapping a country shows it on the map"); m.screenshot(path=f"{OUT}/m-card.png"); m.click("#card .x"); ok(seen("#ledger") and m.evaluate("document.querySelector('#ledger').scrollTop") > 0 and at > 0, "closing it goes back to the list")
     small = m.evaluate("[...document.querySelectorAll('.seg button,#menu,.filters select,.filters input,.tick')].filter(e=>{const r=e.getBoundingClientRect();return r.height&&r.height<40}).length"); ok(small == 0, "touch targets are at least 40 px tall")
