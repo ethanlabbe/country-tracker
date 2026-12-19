@@ -178,7 +178,7 @@ function refresh() {
   if (cur.kind === 'auto' && map && cur.ids.join() !== map.places.map((p) => p.id).join()) { if (sel && !cur.ids.includes(sel)) { sel = null; map.select(null); } map.setPlaces(rows(), { fit: false }); }
   renderTally(); renderRows(); renderWall(); renderCard(); renderBanner(); map?.refresh(rows());
 }
-function renderAll(fit) { map?.setPlaces(rows(), { fit }); map?.select(sel, false); renderLists(); refresh(); document.title = `${cur.name} | Country Ledger`; }
+function renderAll(fit) { map?.setPlaces(rows(), { fit }); map?.select(sel, false); renderLists(); refresh(); }
 
 function select(id, fly = true) {
   // on a phone the map covers the list: closing the card goes back to where you tapped the country

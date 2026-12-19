@@ -64,7 +64,7 @@ with sync_playwright() as p:
         out = g.evaluate("()=>{const b=document.querySelector('#map').getBoundingClientRect();return [...__map.marks.values()].filter(m=>{const q=__map.map.project(m.marker.getLngLat());return q.x<0||q.y<0||q.x>b.width||q.y>b.height}).map(m=>m.place.id)}")
         if g.locator(".pin").count() != len(l["ids"]) or g.locator("#cart-title").inner_text() != l["name"] or out: off.append((l["id"], out))
         if l["id"] in ("europe", "oceania", "smallest"): ready(g); g.screenshot(path=f"{OUT}/{l['id']}.png")
-    ok(not off, f"all {len(lists)} lists open with every country in view {off}")
+    ok(not off, f"all {len(lists)} lists open with every country in view {off}"); ok(g.title() == "Country Ledger", "the tab says Country Ledger on every list")
     g.select_option("#lists", "world"); ready(g)
 
     # map clicks, card
