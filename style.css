@@ -143,6 +143,7 @@ dialog::backdrop { background: rgb(8 10 30 / .62); }
 .dlg textarea { width: 100%; min-height: 130px; resize: vertical; } .dlg input[type='text'] { width: 100%; }
 .dlg ol, .dlg ul { margin: 0; padding-left: 24px; display: grid; gap: 4px; } .dlg .acts { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .dlg .box { border: 2px dashed var(--ink); padding: 14px; display: grid; gap: 10px; justify-items: start; } .dlg .box.over { background: var(--paper-2); }
+.dlg summary { cursor: pointer; } .dlg details ul { margin-top: 8px; }
 .dlg .field { display: grid; gap: 4px; } .card input[type='text'] { width: 100%; } .found select { min-height: 32px; max-width: 100%; padding: 0 4px; font-size: 18px; } .dlg code { background: var(--paper-2); padding: 0 4px; }
 .found { max-height: 320px; overflow: auto; border: 2px solid var(--ink); } .found div { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; padding: 5px 10px; border-bottom: 2px dotted var(--line); align-items: center; }
 .found input { width: 20px; height: 20px; min-height: 0; accent-color: var(--accent); margin: 0; } .found label { cursor: pointer; padding: 6px 0; overflow-wrap: anywhere; } .found small { font-size: 17px; color: var(--muted); } .found .bad { color: var(--accent); }

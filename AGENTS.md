@@ -18,6 +18,8 @@ Decisions
 - The list of countries is the 193 UN members, the observers Palestine and Vatican City, plus Kosovo and Taiwan. Everything else with its own ISO code and people living there is on "Territories and Other Places", with Antarctica.
 - Borders are Natural Earth's ISO view, plus Kosovo. Disputed land that view leaves blank goes to whoever holds it in the default view. Western Sahara ends at 27 40 N. Vatican City is redrawn by hand, the source has it 100 m wide.
 - A date can be a year, a month or a day. Nobody remembers the day.
+- The site opens in Day, whatever the device is set to. Night is kept once someone picks it.
+- "Add countries" is the only way in: names, files and the photo folder share one window. The file decides what happens: positions go to photo sync, names to the text box.
 - Photo sync starts these unticked: within 1.5 km of a neighbour, only passed at over 350 km/h, or from a file with no times. A linked folder ticks only the certain ones by itself. Google Timeline paths are ignored, only its visits count. Existing dates are never overwritten.
 - Both sites share one origin on GitHub Pages, so storage names start with `country-ledger`.
 - EU, Schengen and Commonwealth membership was checked on 2026-12-18. Cyprus is cleared for Schengen but not in: add `CY` and set the count to 30 when it joins.

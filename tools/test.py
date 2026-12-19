@@ -48,7 +48,8 @@ with sync_playwright() as p:
 
     # first visit
     ok("Ethan" not in g.locator("body").inner_text() + g.title(), "no personal name on the page"); ok(g.locator(".row").count() == 197 and done(g) == 0 and g.locator("#banner").is_hidden(), "197 rows, nothing ticked, no banner")
-    ok(g.locator("#foot a[href$='/mountain-tracker/']").is_visible() and g.locator(".bar a").count() == 0 and g.locator("#theme").inner_text() == "Day", "a link to Summit Ledger in the footer only, and a Day button at night")
+    ok(g.locator("#foot a[href$='/mountain-tracker/']").is_visible() and g.locator(".bar a").count() == 0 and g.locator("#open-sync").count() == 0, "a link to Summit Ledger in the footer only, and no separate photo sync button")
+    ok(g.evaluate("document.documentElement.dataset.theme") == "day" and g.locator("#theme").inner_text() == "Night", "opens in Day, even on a device set to dark")
     ready(g); ok(g.locator(".pin").count() == 197 and g.locator("#map-fail").is_hidden(), "map is up with every country on it"); g.screenshot(path=f"{OUT}/world-empty.png")
     g.locator(".row[data-id=jp] .tick").click(); ok(done(g) == 1 and g.locator("#toast").inner_text().startswith("Japan visited. 1 of 197"), "ticking works right away")
     ok(g.evaluate("__map.map.getFeatureState({source:'land',id:'jp'}).done") is True, "and colours the country in")
@@ -58,7 +59,7 @@ with sync_playwright() as p:
     g.context.close()
 
     # every list opens and fits
-    g = page(state=trip); ready(g); g.screenshot(path=f"{OUT}/world-night.png"); off = []
+    g = page(scheme="light", state={**trip, "theme": "night"}); ok(g.locator("#theme").inner_text() == "Day", "Night is kept once picked"); ready(g); g.screenshot(path=f"{OUT}/world-night.png"); off = []
     for l in lists:
         g.select_option("#lists", l["id"]); g.wait_for_timeout(500)
         out = g.evaluate("()=>{const b=document.querySelector('#map').getBoundingClientRect();return [...__map.marks.values()].filter(m=>{const q=__map.map.project(m.marker.getLngLat());return q.x<0||q.y<0||q.x>b.width||q.y>b.height}).map(m=>m.place.id)}")
@@ -111,13 +112,16 @@ with sync_playwright() as p:
         F("flight.gpx", gpx([(50 + i * .2, 20 + i, f"2023-05-01T10:{i * 5:02d}:00Z") for i in range(6)])), F("border.jpg", photo(48.5839, 7.8005, "2019:01:01 10:00:00")),
         F("Timeline.json", json.dumps({"semanticSegments": [{"startTime": "2022-03-04T09:00:00.000+09:00", "visit": {"topCandidate": {"placeLocation": {"latLng": "13.7563°, 100.5018°"}}}}, {"startTime": "2022-03-03T09:00:00.000Z", "timelinePath": [{"point": "30.0°, 70.0°"}]}]}).encode()),
         F("ios.json", json.dumps([{"startTime": "2017-08-09T12:00:00Z", "visit": {"topCandidate": {"placeLocation": "geo:-33.8688,151.2093"}}}]).encode()), F("old.json", json.dumps({"timelineObjects": [{"placeVisit": {"location": {"latitudeE7": 385700000, "longitudeE7": -92000000}, "duration": {"startTimestamp": "2014-02-03T12:00:00Z"}}}]}).encode())]
-    g.select_option("#lists", "world"); g.click("#open-sync"); g.screenshot(path=f"{OUT}/sync.png")
+    g.select_option("#lists", "world"); g.click("#open-import"); g.wait_for_selector("#folder:not([hidden])"); g.screenshot(path=f"{OUT}/sync.png")
+    with g.expect_file_chooser() as fc: g.click("[data-a=files]")
+    fc.value.set_files([F("trips.csv", b"name,status\nChile,visited\n")]); g.wait_for_function("document.querySelector('#txt').value.includes('Chile')"); ok(g.locator("#toast").inner_text().startswith("trips.csv loaded"), "a list chosen there goes into the text box"); files.append(F("trips.csv", b"Chile"))
     with g.expect_file_chooser() as fc: g.click("[data-a=files]")
     fc.value.set_files(files); g.wait_for_selector("#dlg .found"); g.screenshot(path=f"{OUT}/sync-found.png")
     got = {x[0]: x[1:] for x in g.evaluate("[...document.querySelectorAll('#dlg .found div')].map(d=>[d.querySelector('label').firstChild.textContent,d.querySelector('input').checked,d.innerText.replace(/\\n/g,' ')])")}
     ok(all(got.get(n, [0])[0] for n in ("Italy", "Peru", "Slovenia", "Thailand", "Australia", "Portugal")), "photos, HEIC, tracks and three kinds of Google Timeline are read")
     ok("Pakistan" not in got, "a path in Timeline is not a visit"); ok(got.get("Kenya", [1])[0] is False and "only a plan" in got["Kenya"][1], "a planned route starts unticked")
     ok(got.get("Ukraine", [1])[0] is False or got.get("Poland", [1])[0] is False, "a country flown over starts unticked: " + str({k: v[1][-30:] for k, v in got.items() if not v[0]}))
+    g.wait_for_function("document.querySelector('#toast').innerText.includes('Left out: trips.csv')"); ok("Chile" not in got, "a list mixed in with photos is left out, and the page says so")
     ok("no location saved" in g.locator("#dlg").inner_text() and "broken.gpx" in g.locator("#dlg").inner_text(), "files without a location are named")
     g.click("[data-a=ok]"); v = state(g)["visits"]; ok(v["it"] == "2018-06-02" and v["pe"] == "2021-01-31" and v["si"] == "2024" and v["th"] == "2022-03-03" and v["au"] == "2017-08-09", "dates are filled in where missing, in local time"); ok("ke" not in v, "unticked ones stay out")
 
@@ -135,9 +139,9 @@ with sync_playwright() as p:
     # phone
     c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, color_scheme="light"); c.add_init_script("if(!localStorage.length)localStorage.setItem('country-ledger.v1'," + json.dumps(json.dumps(trip)) + ")"); m = c.new_page(); m.on("pageerror", lambda e: errs.append(str(e)))
     m.goto(URL); m.wait_for_selector(".pin", state="attached"); ready(m); seen = lambda s: m.locator(s).is_visible(); m.screenshot(path=f"{OUT}/m-map.png")
-    ok(seen("#map") and not seen("#ledger") and not seen("#open-sync") and m.get_attribute("#globe", "aria-pressed") == "true", "phone opens on the globe, with the tools tucked away")
+    ok(seen("#map") and not seen("#ledger") and not seen("#open-import") and m.get_attribute("#globe", "aria-pressed") == "true", "phone opens on the globe, with the tools tucked away")
     ok(m.evaluate("document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight"), "the page itself does not scroll")
-    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-sync", "open-share", "theme")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
+    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-share", "theme")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
     m.click("#view-list"); ok(seen("#ledger") and not seen("#map"), "list tab"); m.screenshot(path=f"{OUT}/m-list.png"); m.evaluate("document.querySelector('#ledger').scrollTop=2400"); m.wait_for_timeout(300); at = m.evaluate("document.querySelector('#ledger').scrollTop")
     m.locator(".row[data-id=ma] [data-open]").click(); ready(m); ok(seen("#card") and seen("#map"), "tapping a country shows it on the map"); m.screenshot(path=f"{OUT}/m-card.png"); m.click("#card .x"); ok(seen("#ledger") and m.evaluate("document.querySelector('#ledger').scrollTop") > 0 and at > 0, "closing it goes back to the list")
     small = m.evaluate("[...document.querySelectorAll('.seg button,#menu,.filters select,.filters input,.tick')].filter(e=>{const r=e.getBoundingClientRect();return r.height&&r.height<40}).length"); ok(small == 0, "touch targets are at least 40 px tall")

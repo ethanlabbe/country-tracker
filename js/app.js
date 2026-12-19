@@ -220,30 +220,38 @@ function dropzone(el, then) {
   el.ondrop = (e) => { e.preventDefault(); el.classList.remove('over'); if (e.dataTransfer.files.length) then([...e.dataTransfer.files]); };
 }
 
-// ---- adding countries by name ---------------------------------------------------------
+// ---- adding countries: by name, from files, or from a linked photo folder ---------------------------------
 function importDialog(into = isOwn() ? 'cur' : 'none') {
   dialog(`<h2>Add countries</h2>
-    <div class="box" id="drop"><p>Drop a CSV, TXT or JSON file here, or choose one. In Excel or Google Sheets, save as CSV first.</p><div class="acts"><button type="button" data-a="file">Choose a file</button><button type="button" data-a="sample">Get a sample CSV</button></div></div>
-    <label class="field">Or type or paste one country per line<textarea id="txt" spellcheck="false" placeholder="Canada&#10;Japan, 2019&#10;Iceland, visited, 2023-06-12&#10;Peru, to visit"></textarea></label>
+    <label class="field">Type or paste one country per line<textarea id="txt" spellcheck="false" placeholder="Canada&#10;Japan, 2019&#10;Iceland, visited, 2023-06-12&#10;Peru, to visit"></textarea></label>
     <label class="field">Lines with no status are<select id="assume"><option value="done">visited</option><option value="todo">to visit</option></select></label>
     <label class="field">Put them on<select id="into"><option value="none">no list, just tick the visited ones</option><option value="new">a new list</option>${isOwn() ? `<option value="cur">${esc(cur.name)}</option>` : ''}</select></label>
-    <div class="acts"><button type="button" class="hot" data-a="go">Find these countries</button></div>`, {
-    file: () => askFiles('.csv,.txt,.tsv,.json,.md,text/plain,text/csv,application/json', false, readIn),
+    <div class="acts"><button type="button" class="hot" data-a="go">Find these countries</button></div>
+    <div class="box" id="drop"><h3>Or add files</h3><p>Drop them here. Photos (JPEG, HEIC), tracks (GPX, TCX, KML) and a Google Timeline export (JSON) are ticked off by where and when you were. A list can be CSV, TXT or JSON. Files are read in this browser and never uploaded.</p><div class="acts"><button type="button" data-a="files">Choose files</button><button type="button" data-a="sample">Get a sample CSV</button></div></div>
+    <div class="box" id="folder" hidden></div>
+    <details><summary>Good to know</summary><ul><li>In Excel or Google Sheets, save your list as CSV first.</li><li>Google Timeline now lives on your phone. Export it from the phone's location settings.</li><li>Photos sent through chat apps usually lose their location. Use the originals.</li><li>An airport stop counts if a photo was taken there. Untick any you do not count.</li></ul></details>`, {
+    files: () => askFiles('.jpg,.jpeg,.heic,.heif,.gpx,.tcx,.kml,.json,.csv,.txt,.tsv,.md', true, takeFiles), ...folderActs,
     sample: () => download('countries-sample.csv', 'name,status,date,note\nJapan,visited,2019-07,Kyoto and Hokkaido\nIceland,visited,2023,\nPeru,to visit,,\n'),
     go: () => {
       let got; try { got = parseList($('txt').value); } catch { return toast('That JSON could not be read. Check it, or use CSV.'); }
       if (!got.length) return toast('Type or upload at least one country first.');
       const find = matcher(places); reviewImport(got.map((r) => ({ ...r, hit: find(r.name) })), $('assume').value === 'done', $('into').value, $('txt').dataset.name);
     },
-  }, () => { dropzone($('drop'), readIn); $('into').value = into; });
+  }, () => { dropzone($('drop'), takeFiles); $('into').value = into; folderBox(); });
 }
-async function readIn([f]) {
-  if (/\.(xlsx?|numbers)$/i.test(f.name)) return toast('That is a spreadsheet file. Save it as CSV and upload the CSV.');
-  if (TRACK.test(f.name) || PHOTO.test(f.name)) return readFiles([f]);
-  const text = decode(await f.arrayBuffer());
-  if (/\.json$/i.test(f.name) && /semanticSegments|timelineObjects|latitudeE7|topCandidate/.test(text.slice(0, 20000))) return readFiles([f]);
+/** a list of names goes into the text box to check, anything with positions in it goes to photo sync */
+async function takeFiles(files) {
+  if (files.some((f) => /\.(xlsx?|numbers)$/i.test(f.name))) return toast('That is a spreadsheet file. Save it as CSV and add the CSV.');
+  const names = [], located = [];
+  for (const f of files) {
+    const timeline = /\.json$/i.test(f.name) && /semanticSegments|timelineObjects|latitudeE7|topCandidate/.test(decode(await f.slice(0, 2e5).arrayBuffer()));
+    (/\.(csv|txt|tsv|md|json)$/i.test(f.name) && !timeline ? names : located).push(f);
+  }
+  if (located.length) { await readFiles(located); if (names.length) toast(`Left out: ${names.map((f) => f.name).join(', ')}. Add a list of names on its own.`); return; }
+  const [f] = names; if (names.length > 1) return toast('Add one list of names at a time.');
   if (f.size > 2e6) return toast('That file is over 2 MB, too big for a list of countries.');
-  $('txt').value = text; $('txt').dataset.name = f.name.replace(/\.\w+$/, ''); toast(`${f.name} loaded. Check it, then find the countries.`);
+  const text = decode(await f.arrayBuffer()), box = $('txt'); if (!box) return;       // closed while reading
+  box.value = text; box.dataset.name = f.name.replace(/\.\w+$/, ''); box.focus(); toast(`${f.name} loaded. Check it, then find the countries.`);
 }
 
 function reviewImport(found, assume, into, name = 'My countries') {
@@ -274,22 +282,21 @@ async function pointsOf(f) {
   if (PHOTO.test(f.name)) { const p = parsePhoto(await f.slice(0, /\.hei/i.test(f.name) ? 4e6 : 262144).arrayBuffer()); return p && { points: [p], recorded: true }; }   // the position sits near the start of the file
   return TRACK.test(f.name) ? parseTrack(await f.text()) : parseTimeline(await f.text());
 }
-async function syncDialog() {
-  const can = 'showDirectoryPicker' in window, dir = can ? await kv.get('folder') : null;
-  dialog(`<h2>Photo sync</h2>
-    <p>Photos remember where they were taken. This page reads that, works out the country and ticks it off with the date. Files are read in this browser and never uploaded.</p>
-    <div class="box" id="drop"><h3>Add files</h3><p>Drop photos (JPEG, HEIC), tracks (GPX, TCX, KML) or a Google Timeline export (JSON) here.</p><button type="button" class="${dir ? '' : 'hot'}" data-a="files">Choose files</button></div>
-    ${can ? `<div class="box"><h3>Or link a folder</h3><p>${dir ? `Linked to <b>${esc(dir.name)}</b>. New photos are picked up whenever you open this page.` : 'Link your photo folder once. New photos in it are picked up whenever you open this page.'}</p><div class="acts"><button type="button" data-a="link">${dir ? 'Link a different folder' : 'Link a folder'}</button>${dir ? '<button type="button" class="hot" data-a="scan">Check now</button><button type="button" data-a="unlink">Unlink</button>' : ''}</div></div>` : ''}
-    <div><h3>Good to know</h3><ul><li>Google Timeline now lives on your phone. Export it from the phone's location settings.</li><li>Photos sent through chat apps usually lose their location. Use the originals.</li><li>An airport stop counts if a photo was taken there. Untick any you do not count.</li></ul></div>`, {
-    files: () => askFiles('.jpg,.jpeg,.heic,.heif,.gpx,.tcx,.kml,.json', true, readFiles),
-    link: async () => {
-      let h; try { h = await showDirectoryPicker({ id: 'photos', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast('That folder could not be opened. Try a folder inside Pictures.'); return; }
-      await kv.set('folder', h); await kv.del('seen'); scanFolder(h, true);
-    },
-    scan: async () => { if ((await dir.requestPermission({ mode: 'read' })) === 'granted') scanFolder(dir, true); else toast('The browser needs permission to read that folder.'); },
-    unlink: async () => { await kv.del('folder'); await kv.del('seen'); syncDialog(); },
-  }, () => dropzone($('drop'), readFiles));
+let linked = null;      // the linked folder, as last read from storage
+/** the folder part of "Add countries". Browsers that cannot link a folder (phones, Firefox, Safari) do not get it. */
+async function folderBox() {
+  if (!('showDirectoryPicker' in window)) return;
+  linked = await kv.get('folder'); const el = $('folder'), dir = linked; if (!el) return;
+  el.hidden = false; el.innerHTML = `<h3>Or link a photo folder</h3><p>${dir ? `Linked to <b>${esc(dir.name)}</b>. New photos are picked up whenever you open this page.` : 'Link it once. New photos in it are picked up whenever you open this page.'}</p><div class="acts"><button type="button" data-a="link">${dir ? 'Link a different folder' : 'Link a folder'}</button>${dir ? '<button type="button" data-a="scan">Check now</button><button type="button" data-a="unlink">Unlink</button>' : ''}</div>`;
 }
+const folderActs = {
+  link: async () => {
+    let h; try { h = await showDirectoryPicker({ id: 'photos', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') toast('That folder could not be opened. Try a folder inside Pictures.'); return; }
+    await kv.set('folder', h); await kv.del('seen'); scanFolder(h, true);
+  },
+  scan: async () => { if ((await linked.requestPermission({ mode: 'read' })) === 'granted') scanFolder(linked, true); else toast('The browser needs permission to read that folder.'); },
+  unlink: async () => { await kv.del('folder'); await kv.del('seen'); folderBox(); },
+};
 
 async function readFiles(files) {
   const points = [], bad = []; let blank = 0, read = 0;
@@ -348,7 +355,7 @@ function publish() {
 // ---- events ----------------------------------------------------------------------------------------
 function wire() {
   $('lists').onchange = (e) => { const v = e.target.value; if (v === '+') { e.target.value = cur.id; importDialog('new'); } else if (v !== 'shared') openList(v); };
-  $('open-import').onclick = () => importDialog(); $('open-sync').onclick = syncDialog; $('open-share').onclick = shareDialog;
+  $('open-import').onclick = () => importDialog(); $('open-share').onclick = shareDialog;
   $('view-map').onclick = () => setView('map'); $('view-list').onclick = () => setView('list'); $('view-wall').onclick = () => setView('wall');
   $('menu').onclick = () => menu(!$('tools').classList.contains('open'));
   document.addEventListener('click', (e) => { if (!e.target.closest('#menu')) menu(false); });

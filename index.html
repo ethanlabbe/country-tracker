@@ -16,7 +16,7 @@
 <script>
   // set before first paint so the page never flashes the wrong theme
   try { var t = JSON.parse(localStorage.getItem('country-ledger.v1') || '{}').theme; } catch (e) {}
-  document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day');
+  document.documentElement.dataset.theme = t || 'day';
 </script>
 </head>
 <body>
@@ -29,7 +29,6 @@
       <button type="button" id="menu" aria-expanded="false" aria-controls="tools">Menu</button>
       <nav class="tools" id="tools" aria-label="Tools">
         <button type="button" id="open-import">Add countries</button>
-        <button type="button" id="open-sync">Photo sync</button>
         <button type="button" id="open-share">Share</button>
         <button type="button" id="theme" aria-label="Switch between day and night"></button>
       </nav>
