@@ -48,7 +48,7 @@ with sync_playwright() as p:
 
     # first visit
     ok("Ethan" not in g.locator("body").inner_text() + g.title(), "no personal name on the page"); ok(g.locator(".row").count() == 197 and done(g) == 0 and g.locator("#banner").is_hidden(), "197 rows, nothing ticked, no banner")
-    ok(g.locator("#sister").get_attribute("href").endswith("/mountain-tracker/") and g.locator("#theme").inner_text() == "Day", "a link to Summit Ledger, and a Day button at night")
+    ok(g.locator("#foot a[href$='/mountain-tracker/']").is_visible() and g.locator(".bar a").count() == 0 and g.locator("#theme").inner_text() == "Day", "a link to Summit Ledger in the footer only, and a Day button at night")
     ready(g); ok(g.locator(".pin").count() == 197 and g.locator("#map-fail").is_hidden(), "map is up with every country on it"); g.screenshot(path=f"{OUT}/world-empty.png")
     g.locator(".row[data-id=jp] .tick").click(); ok(done(g) == 1 and g.locator("#toast").inner_text().startswith("Japan visited. 1 of 197"), "ticking works right away")
     ok(g.evaluate("__map.map.getFeatureState({source:'land',id:'jp'}).done") is True, "and colours the country in")
@@ -137,7 +137,7 @@ with sync_playwright() as p:
     m.goto(URL); m.wait_for_selector(".pin", state="attached"); ready(m); seen = lambda s: m.locator(s).is_visible(); m.screenshot(path=f"{OUT}/m-map.png")
     ok(seen("#map") and not seen("#ledger") and not seen("#open-sync") and m.get_attribute("#globe", "aria-pressed") == "true", "phone opens on the globe, with the tools tucked away")
     ok(m.evaluate("document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight"), "the page itself does not scroll")
-    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-sync", "open-share", "theme", "sister")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
+    m.click("#menu"); ok(all(seen("#" + i) for i in ("open-import", "open-sync", "open-share", "theme")), "the menu holds the tools"); m.screenshot(path=f"{OUT}/m-menu.png"); m.click("#menu")
     m.click("#view-list"); ok(seen("#ledger") and not seen("#map"), "list tab"); m.screenshot(path=f"{OUT}/m-list.png"); m.evaluate("document.querySelector('#ledger').scrollTop=2400"); m.wait_for_timeout(300); at = m.evaluate("document.querySelector('#ledger').scrollTop")
     m.locator(".row[data-id=ma] [data-open]").click(); ready(m); ok(seen("#card") and seen("#map"), "tapping a country shows it on the map"); m.screenshot(path=f"{OUT}/m-card.png"); m.click("#card .x"); ok(seen("#ledger") and m.evaluate("document.querySelector('#ledger').scrollTop") > 0 and at > 0, "closing it goes back to the list")
     small = m.evaluate("[...document.querySelectorAll('.seg button,#menu,.filters select,.filters input,.tick')].filter(e=>{const r=e.getBoundingClientRect();return r.height&&r.height<40}).length"); ok(small == 0, "touch targets are at least 40 px tall")

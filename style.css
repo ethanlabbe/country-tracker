@@ -45,7 +45,7 @@ button:disabled { opacity: .5; cursor: default; }
 
 .sheet { height: 100dvh; display: flex; flex-direction: column; background: var(--paper); }
 .bar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--cover); color: var(--foil); border-bottom: 6px double var(--foil); flex-wrap: wrap; }
-.bar button, .bar select, .bar .btn { background: var(--cover); color: var(--foil); border-color: var(--foil); box-shadow: none; } .bar button:hover, .bar select:hover, .bar .btn:hover { background: var(--cover-2); color: var(--foil); } .bar :focus-visible { outline-color: var(--foil); }
+.bar button, .bar select { background: var(--cover); color: var(--foil); border-color: var(--foil); box-shadow: none; } .bar button:hover, .bar select:hover { background: var(--cover-2); color: var(--foil); } .bar :focus-visible { outline-color: var(--foil); }
 .bar option, .bar optgroup { background: var(--paper); color: var(--ink); }
 .brand { font: 400 40px/1 var(--title); display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .brand svg { color: var(--foil); }
